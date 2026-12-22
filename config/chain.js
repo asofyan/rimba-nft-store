@@ -1,6 +1,7 @@
 require('dotenv').config();
 const { createPublicClient, defineChain, getAddress, http, parseAbi } = require('viem');
 const { seaportAbi } = require('seaport-core/abi');
+const { assertNotDevAccount } = require('./devAccounts');
 
 const RPC_URL = process.env.RPC_URL || process.env.GANACHE_RPC_URL || 'http://127.0.0.1:8545';
 const optionalAddress = (name) => (process.env[name] ? getAddress(process.env[name]) : null);
@@ -29,6 +30,7 @@ function assertChainConfig() {
   if (!config.weth) missing.push('WETH_ADDRESS');
   if (config.feeBps > 0 && !config.feeRecipient) missing.push('MARKETPLACE_FEE_RECIPIENT');
   if (missing.length) throw new Error(`Missing ${missing.join(', ')}. Run eth-nft/scripts/deploy.js first.`);
+  if (config.feeBps > 0) assertNotDevAccount(config.chainId, 'MARKETPLACE_FEE_RECIPIENT', config.feeRecipient);
 }
 
 const collectionAbi = parseAbi([
