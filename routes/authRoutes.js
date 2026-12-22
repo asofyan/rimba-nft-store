@@ -1,12 +1,11 @@
 const express = require('express');
 const bcrypt = require('bcrypt');
-const jwt = require('jsonwebtoken');
 const { body, validationResult } = require('express-validator');
 require('dotenv').config();
 const User = require('../models/User');
+const { issueToken } = require('../services/session');
 
 const router = express.Router();
-const JWT_SECRET = process.env.JWT_SECRET;
 
 // Middleware kecil untuk memeriksa hasil validasi express-validator
 const validate = (req, res, next) => {
@@ -101,7 +100,7 @@ router.post(
  *                 token:
  *                   type: string
  *       401:
- *         description: Invalid credentials.
+ *         description: Invalid credentials, deactivated account, or a wallet account without a password.
  */
 router.post(
   '/login',
@@ -113,7 +112,8 @@ router.post(
 
     try {
       const user = await User.findOne({ username });
-      if (!user) {
+      // Akun wallet tidak punya password; bcrypt.compare akan melempar tanpa pemeriksaan ini.
+      if (!user || !user.password) {
         return res.status(401).json({ error: 'Invalid username or password' });
       }
 
@@ -126,11 +126,7 @@ router.post(
         return res.status(401).json({ error: 'Invalid username or password' });
       }
 
-      const token = jwt.sign(
-        { id: user._id, role: user.role, username: user.username },
-        process.env.JWT_SECRET,
-        { expiresIn: '1h' }
-      );
+      const token = issueToken(user);
 
       // Catat login terakhir — dipakai halaman status milik SuperAdmin
       user.lastLoginAt = new Date();
