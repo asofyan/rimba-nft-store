@@ -147,7 +147,7 @@ router.put(
   validate,
   async (req, res) => {
   try {
-    const { username, password, ethAddress } = req.body;
+    const { username, password, ethAddress } = req.body ?? {};
 
     const user = await User.findById(req.user.id);
     if (!user) {

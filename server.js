@@ -18,7 +18,11 @@ mongoose
   });
 
 // Start the server
-const server = app.listen(PORT, () => {
+const server = app.listen(PORT, (err) => {
+  if (err) {
+    console.error('Error starting server:', err.message);
+    process.exit(1);
+  }
   console.log(`Server running on http://localhost:${PORT}`);
 });
 

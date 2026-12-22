@@ -263,7 +263,7 @@ router.put(
   async (req, res, next) => {
     try {
       const { id } = req.params;
-      const { name, description, bidPrice, attributes } = req.body;
+      const { name, description, bidPrice, attributes } = req.body ?? {};
 
       let parsedAttributes;
       if (attributes !== undefined) {
