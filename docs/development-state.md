@@ -96,6 +96,8 @@ a smart wallet (EIP-1271, tested with a mock only), real Pinata uploads or a pub
 | 11 | Wallet accounts cannot add a password; linked wallets cannot change | Losing the wallet loses the account | Fresh SIWE proof for both |
 | 12 | A failed upload can leave a metadata file | Unused small files, or unused pins on Pinata | Clean-up job |
 | 13 | Reorgs deeper than 200 indexer rounds | The indexer re-reads everything from the start block | Sparser old checkpoints |
+| 14 | `npm audit --omit=dev` reports 4 advisories (1 high in `zod`, 3 moderate in `glob`/`minimatch`) | Low as far as known: `zod` is an optional part of viem's `abitype` that this code does not use; `glob` runs only on our own paths for Swagger | Update when viem and swagger-jsdoc allow it |
+| 15 | `tools/dev.sh` has only been run on macOS | It avoids macOS-only commands, but Linux is untested | Try it and correct it |
 
 ## Decision log
 
@@ -104,7 +106,7 @@ re-litigate.
 
 **2026-12-22 — MIT license, `tools/dev.sh`, and no local data in git.**
 Both repositories are public, so each has a `LICENSE`. The script that starts the whole stack moved into this
-repository and now also runs on Linux. One generated metadata file that was tracked by accident was removed, and
+repository and no longer depends on macOS-only commands or paths. One generated metadata file that was tracked by accident was removed, and
 the server no longer logs `MONGO_URI`, which can contain a password.
 
 **2026-12-22 — Second security review fixes.**
