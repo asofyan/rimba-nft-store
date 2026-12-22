@@ -13,7 +13,8 @@ const errorHandler = (err, req, res, next) => {
 
   // Order ditolak saat validasi
   if (err.name === 'OrderError') {
-    return res.status(err.status).json({ error: err.message, code: err.code, orderHash: err.orderHash });
+    const { message, code, orderHash, orderHashes } = err;
+    return res.status(err.status).json({ error: message, code, orderHash, orderHashes });
   }
 
   // ID Mongo tidak valid

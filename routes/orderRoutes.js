@@ -5,7 +5,7 @@ const NFT = require('../models/NFT');
 const Order = require('../models/Order');
 const { MIN_DURATION, MAX_DURATION, MAX_PRICE, OrderError, buildOrder, newSalt, typedData } = require('../services/seaport');
 const {
-  assertTradeable, findConflict, isUnsettled, refreshOrder, serializeOrders, submitOrder, toJson,
+  assertNoConflict, assertTradeable, isUnsettled, refreshOrder, serializeOrders, submitOrder, toJson,
 } = require('../services/orderStore');
 
 const router = express.Router();
@@ -81,8 +81,9 @@ async function parseTerms(body) {
  *         description: NFT_NOT_FOUND.
  *       409:
  *         description: >
- *           ORDER_EXISTS. The body also has the orderHash of the conflicting order. Cancel it on
- *           chain first, or wait if it is already cancelled but not final.
+ *           ORDER_EXISTS, or OFFER_MUST_BE_CANCELLED when an old offer of the caller could be accepted
+ *           again. The body also has orderHash and orderHashes. Cancel them on chain first, or wait if
+ *           they are already cancelled but not final.
  *       429:
  *         description: Too many requests (300 per 15 minutes for all /api/orders routes).
  */
@@ -94,10 +95,7 @@ router.post('/orders/prepare', authenticateToken, requireWallet, async (req, res
   }
   const offerer = req.account.walletAddress;
   await assertTradeable(terms.nft);
-  const conflict = await findConflict({ ...terms, offerer });
-  if (conflict) {
-    return res.status(409).json({ error: conflict.message, code: 'ORDER_EXISTS', orderHash: conflict.orderHash });
-  }
+  await assertNoConflict({ ...terms, offerer });
   const now = nowSeconds();
   const startTime = now - 60; // toleransi jam chain yang sedikit tertinggal
   const endTime = now + durationSeconds;
@@ -159,7 +157,7 @@ router.post('/orders/prepare', authenticateToken, requireWallet, async (req, res
  *       404:
  *         description: NFT_NOT_FOUND.
  *       409:
- *         description: ORDER_EXISTS (with orderHash) or DUPLICATE.
+ *         description: ORDER_EXISTS or OFFER_MUST_BE_CANCELLED (both with orderHash and orderHashes), or DUPLICATE.
  *       429:
  *         description: Too many requests.
  */
@@ -212,7 +210,7 @@ router.get('/orders/:orderHash', async (req, res) => {
   const order = await Order.findOne({ orderHash: req.params.orderHash });
   if (!order) return res.status(404).json({ error: 'Order not found' });
   // Endpoint publik: batasi pembacaan RPC per order.
-  if (isUnsettled(order) && Date.now() - order.checkedAt > 2000) await refreshOrder(order);
+  if (isUnsettled(order) && (order.queued || Date.now() - order.checkedAt > 2000)) await refreshOrder(order);
   const [json] = await serializeOrders([order]);
   res.json({ order: json });
 });

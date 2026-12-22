@@ -6,12 +6,15 @@ const NFT = require('../models/NFT');
 const Order = require('../models/Order');
 const User = require('../models/User');
 const { confirmedBlock, readOwner } = require('./seaport');
-const { UNSETTLED, expireOrders, reconcileListings, refreshOrders } = require('./orderStore');
+const {
+  SETTLED, UNSETTLED, expireOrders, queueOrders, reconcileListings, suspendOrders, sweepOrders,
+} = require('./orderStore');
 
 const BATCH_BLOCKS = 1000n;
 const MAX_CHECKPOINTS = 200;
 const SWEEP_AGE_MS = 30 * 1000;
-const SWEEP_LIMIT = 50;
+const SWEEP_LIMIT = 50; // order yang dibaca dari chain per putaran
+const PENDING_LIMIT = 50; // token yang dibaca ulang per putaran setelah reorg
 
 let lastReconcile = 0;
 
@@ -29,36 +32,40 @@ const token = (tokenId) => ({
 });
 
 /**
- * Samakan NFT dengan chain. Pemilik dibaca lewat ownerOf, bukan dihitung dari event,
- * sehingga aman diulang dan benar setelah reorg. Dibaca pada blok yang sudah dikonfirmasi, bukan
- * head: transfer yang belum final bisa hilang tanpa pernah terlihat di log yang diindeks.
- * `minted` hanya ada kalau log Minted baru dibaca.
+ * Samakan pemilik dengan chain. Pemilik dibaca lewat ownerOf, bukan dihitung dari event, sehingga aman
+ * diulang dan benar setelah reorg. Dibaca pada blok yang sudah dikonfirmasi, bukan head: transfer yang
+ * belum final bisa hilang tanpa pernah terlihat di log yang diindeks.
  */
-async function syncToken(tokenId, blockNumber, minted) {
+async function syncOwner(tokenId, blockNumber) {
   const owner = await readOwner(tokenId, blockNumber);
-  if (!owner) {
-    await NFT.updateMany(token(tokenId), NFT.CLEAR_MINT);
-    return;
-  }
-  if (minted) {
-    // Setelah reorg, nomor token yang sama bisa menjadi milik mint lain, bahkan dengan URI yang sama.
-    await NFT.updateMany({ ...token(tokenId), mintTxHash: { $ne: minted.txHash } }, NFT.CLEAR_MINT);
-    // Hanya uploader sendiri yang bisa menautkan token ke record-nya. Mint URI curian diabaikan.
-    const uploader = await User.findOne({ walletAddress: minted.creator });
-    if (uploader && !(await NFT.exists(token(tokenId)))) {
-      // Order lama tidak ikut dipindahkan: penawarnya memilih NFT lain (lihat TOKEN_REUSED).
-      await NFT.findOneAndUpdate(
-        { metadataURL: minted.uri, uploadedBy: uploader._id, tokenId: null },
-        {
-          $set: { ...token(tokenId), minted: true, mintTxHash: minted.txHash, royaltyBps: Number(minted.royaltyBps) },
-          $unset: { mintingAt: 1 },
-        }
-      );
-    }
-  }
-  await NFT.updateOne(token(tokenId), { owner });
+  if (owner) await NFT.updateOne(token(tokenId), { owner });
+  else await NFT.updateMany(token(tokenId), NFT.CLEAR_MINT);
 }
 
+/**
+ * Tautkan token yang baru di-mint. Setelah reorg nomor token bisa tertukar, bahkan dengan URI yang sama,
+ * jadi semua tautan yang salah dilepas dulu: NFT yang masih memegang nomor lama tidak bisa ditautkan.
+ */
+async function linkMints(minted) {
+  for (const { tokenId, transactionHash } of minted) {
+    await NFT.updateMany({ ...token(tokenId), mintTxHash: { $ne: transactionHash } }, NFT.CLEAR_MINT);
+  }
+  for (const { tokenId, transactionHash, creator, uri, royaltyBps } of minted) {
+    // Hanya uploader sendiri yang bisa menautkan token ke record-nya. Mint URI curian diabaikan.
+    const uploader = await User.findOne({ walletAddress: creator });
+    if (!uploader || (await NFT.exists(token(tokenId)))) continue;
+    // Order lama tidak ikut dipindahkan: penawarnya memilih NFT lain (lihat TOKEN_REUSED).
+    await NFT.findOneAndUpdate(
+      { metadataURL: uri, uploadedBy: uploader._id, tokenId: null },
+      {
+        $set: { ...token(tokenId), minted: true, mintTxHash: transactionHash, royaltyBps: Number(royaltyBps) },
+        $unset: { mintingAt: 1 },
+      }
+    );
+  }
+}
+
+/** Kembali ke blok terakhir yang masih sama. Tanpa RPC per token atau order: semuanya diantrekan. */
 async function rollback(state) {
   let ancestor = null;
   for (const checkpoint of [...state.checkpoints].reverse()) {
@@ -71,29 +78,39 @@ async function rollback(state) {
       break;
     }
   }
-  // Tanpa titik temu = chain diganti total (mis. node lokal di-restart): ulang dari awal.
   const orphaned = { contractAddress: config.collection, blockNumber: { $gt: ancestor ?? -1 } };
-  const target = await confirmedBlock();
-  const tokenIds = await Activity.distinct('tokenId', orphaned);
-  for (const tokenId of tokenIds) await syncToken(tokenId, target);
-  if (ancestor === null) {
+  let tokenIds = await Activity.distinct('tokenId', orphaned);
+  // Tanpa titik temu = chain diganti total (mis. node lokal di-restart): ulang dari awal.
+  if (ancestor === null) tokenIds = await NFT.distinct('tokenId', { contractAddress: config.collection });
+  // Mint yang hilang dilepas sekarang dan ditautkan lagi saat lognya dibaca. Metadata dikunci sementara
+  // karena mint yang sama biasanya muncul lagi. Di jaringan publik tanpa titik temu, node yang tertinggal
+  // lebih mungkin daripada reorg, jadi token diperiksa satu per satu.
+  const localReset = ancestor === null && config.chainId === 1337;
+  if (ancestor !== null || localReset) {
+    const lost = localReset ? tokenIds : await Activity.distinct('tokenId', { ...orphaned, type: 'mint' });
+    const { mintingAt, ...unset } = NFT.CLEAR_MINT.$unset;
+    await NFT.updateMany(token({ $in: lost }), { $set: { minted: false, mintingAt: new Date() }, $unset: unset });
+  }
+  if (localReset) {
     // Chain lokal yang di-restart memakai chainId, alamat, dan counter yang sama, sehingga
     // tanda tangan lama kembali sah untuk token baru. Buang; di jaringan publik jangan.
-    if (config.chainId === 1337) {
-      await Order.deleteMany({ contractAddress: config.collection });
-      await NFT.updateMany({ contractAddress: config.collection }, { $unset: { listing: 1 } });
-    }
-    for (const tokenId of await NFT.distinct('tokenId', { contractAddress: config.collection })) {
-      await syncToken(tokenId, target);
-    }
+    await Order.deleteMany({ contractAddress: config.collection });
   }
-  // Penjualan, pembatalan, dan kenaikan counter juga bisa hilang: hitung ulang finalitasnya dari awal.
-  const settled = { status: { $in: ['filled', 'cancelled'] }, final: { $ne: true } };
-  await Order.updateMany(settled, { settledBlock: null });
-  await refreshOrders({ $or: [settled, { ...token({ $in: tokenIds }), ...UNSETTLED }] });
+  await suspendOrders({ ...token({ $in: tokenIds }), ...UNSETTLED });
+  // Penjualan, pembatalan, dan kenaikan counter juga bisa hilang, termasuk yang sudah dianggap final bila
+  // reorg-nya sangat dalam: hitung ulang finalitasnya dari awal.
+  await Order.updateMany(
+    {
+      contractAddress: config.collection,
+      status: { $in: SETTLED },
+      $or: [{ final: { $ne: true } }, { settledBlock: { $gt: ancestor ?? -1 } }],
+    },
+    { settledBlock: null, final: false, queued: true }
+  );
   // Checkpoint dipotong paling akhir: kalau proses mati di tengah, rollback diulang dari awal.
   await Activity.deleteMany(orphaned);
   state.checkpoints = state.checkpoints.filter((c) => ancestor !== null && c.number <= ancestor);
+  state.pendingTokens = localReset ? [] : [...new Set([...state.pendingTokens, ...tokenIds])];
   await state.save();
 }
 
@@ -134,7 +151,6 @@ async function processRange(fromBlock, toBlock, head) {
 
   const from = (address, eventName) => logs.filter((l) => l.eventName === eventName && isAddressEqual(l.address, address));
   const transfers = from(config.collection, 'Transfer');
-  const minted = new Map(from(config.collection, 'Minted').map((l) => [l.args.tokenId, { ...l.args, txHash: l.transactionHash }]));
   const settled = [...from(config.seaport, 'OrderFulfilled'), ...from(config.seaport, 'OrderCancelled')];
   const orders = new Map(
     (await Order.find({ orderHash: { $in: settled.map((l) => l.args.orderHash) } })).map((o) => [o.orderHash, o])
@@ -160,8 +176,9 @@ async function processRange(fromBlock, toBlock, head) {
     );
   };
 
+  await linkMints(from(config.collection, 'Minted').map((l) => ({ ...l.args, transactionHash: l.transactionHash })));
   const touched = new Set(transfers.map((l) => l.args.tokenId));
-  for (const tokenId of touched) await syncToken(tokenId, head, minted.get(tokenId));
+  for (const tokenId of touched) await syncOwner(tokenId, head);
 
   const sales = settled.filter((l) => l.eventName === 'OrderFulfilled' && orders.has(l.args.orderHash));
   const pairs = pairSales(sales, transfers, orders);
@@ -196,15 +213,12 @@ async function processRange(fromBlock, toBlock, head) {
     });
   }
 
+  // Hanya diantrekan: jumlah order tidak terbatas, jadi pemeriksaannya dicicil di akhir putaran.
   const touchedTokens = token({ $in: [...touched].map(String) });
-  await refreshOrders({ orderHash: { $in: [...orders.keys()] } });
-  await refreshOrders({ ...touchedTokens, kind: 'listing', ...UNSETTLED });
-  // Offer tidak terbatas jumlahnya: antrekan saja, lalu putaran berkala mencicilnya.
+  await suspendOrders({ orderHash: { $in: [...orders.keys()] }, ...UNSETTLED });
+  await suspendOrders({ ...touchedTokens, kind: 'listing', ...UNSETTLED });
   const bumped = from(config.seaport, 'CounterIncremented').map((l) => l.args.offerer);
-  await Order.updateMany(
-    { $and: [{ $or: [{ ...touchedTokens, kind: 'offer' }, { offerer: { $in: bumped } }] }, UNSETTLED] },
-    { checkedAt: new Date(0) }
-  );
+  await queueOrders({ $and: [{ $or: [{ ...touchedTokens, kind: 'offer' }, { offerer: { $in: bumped } }] }, UNSETTLED] });
   return { number: Number(toBlock), hash: before.hash };
 }
 
@@ -244,13 +258,18 @@ async function tick() {
     if (next <= head) head = await confirmedHead();
   }
 
+  // Jumlahnya bisa ribuan setelah reorg, jadi dicicil. Yang gagal dibaca tetap tinggal di daftar.
+  const pending = state.pendingTokens.slice(0, PENDING_LIMIT);
+  if (pending.length) {
+    for (const tokenId of pending) await syncOwner(tokenId, head);
+    state.pendingTokens = state.pendingTokens.slice(PENDING_LIMIT);
+    await state.save();
+  }
+
   await expireOrders();
-  // Approval, saldo WETH, dan allowance berubah tanpa event yang diindeks, dan status akhir masih bisa
-  // dibatalkan reorg, jadi periksa bergilir. Yang paling lama tidak diperiksa didahulukan.
-  await refreshOrders(
-    { contractAddress: config.collection, checkedAt: { $lt: new Date(Date.now() - SWEEP_AGE_MS) }, ...UNSETTLED },
-    SWEEP_LIMIT
-  );
+  // Selain antrean: approval, saldo WETH, allowance, dan tanda tangan wallet kontrak berubah tanpa event
+  // yang diindeks, dan status akhir masih bisa dibatalkan reorg, jadi semua order diperiksa bergilir.
+  await sweepOrders(SWEEP_LIMIT, SWEEP_AGE_MS);
   if (Date.now() - lastReconcile >= SWEEP_AGE_MS) {
     await reconcileListings();
     lastReconcile = Date.now();
@@ -275,4 +294,4 @@ function start(intervalMs = 2000) {
   };
 }
 
-module.exports = { tick, start, syncToken };
+module.exports = { tick, start };

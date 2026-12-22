@@ -5,7 +5,7 @@ const { config } = require('../config/chain');
 const Activity = require('../models/Activity');
 const Order = require('../models/Order');
 const { collectionStats, traitCounts } = require('../services/stats');
-const { serializeOrders } = require('../services/orderStore');
+const { executable, serializeOrders } = require('../services/orderStore');
 
 const router = express.Router();
 
@@ -166,6 +166,10 @@ router.get(
  *         name: status
  *         schema: { type: string, enum: [active, inactive, filled, cancelled, expired] }
  *       - in: query
+ *         name: stillExecutable
+ *         description: Only orders whose signature could still be executed on chain, now or later.
+ *         schema: { type: string, enum: ['true'] }
+ *       - in: query
  *         name: page
  *         schema: { type: integer, minimum: 1, default: 1 }
  *       - in: query
@@ -194,10 +198,13 @@ router.get(
   address('offerer'),
   text('kind').isIn(['listing', 'offer']).withMessage('Invalid kind'),
   text('status').isIn(['active', 'inactive', 'filled', 'cancelled', 'expired']).withMessage('Invalid status'),
+  text('stillExecutable').equals('true').withMessage('stillExecutable must be true'),
   validate,
   async (req, res) => {
-    const { page, limit, nftId, ...rest } = matchedData(req);
-    const filter = { contractAddress: config.collection, ...rest, ...(nftId && { nft: nftId }) };
+    const { page, limit, nftId, stillExecutable, ...rest } = matchedData(req);
+    const filter = {
+      contractAddress: config.collection, ...rest, ...(nftId && { nft: nftId }), ...(stillExecutable && executable()),
+    };
     if (rest.status === 'active') filter.endTime = { $gt: new Date() };
     res.json(await paginate(Order, filter, { priceWei: -1, _id: -1 }, { page, limit }, serializeOrders));
   }

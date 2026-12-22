@@ -1,5 +1,8 @@
 const { randomBytes } = require('crypto');
-const { BaseError, ContractFunctionRevertedError, hashStruct, zeroAddress, zeroHash, isAddressEqual } = require('viem');
+const {
+  BaseError, ContractFunctionRevertedError, HttpRequestError, LimitExceededRpcError, TimeoutError, hashStruct,
+  hashTypedData, isAddressEqual, recoverAddress, zeroAddress, zeroHash,
+} = require('viem');
 const { config, publicClient, seaportAbi, collectionAbi, wethAbi } = require('../config/chain');
 
 const ITEM = { NATIVE: 0, ERC20: 1, ERC721: 2 };
@@ -7,6 +10,7 @@ const MIN_DURATION = 60 * 60;
 const MAX_DURATION = 180 * 24 * 60 * 60;
 const MAX_PRICE = 10n ** 27n; // 1 miliar ETH; juga aman di Decimal128 (34 digit)
 const VALIDATOR = '0x000000000000000000000000000000000000dEaD'; // pemanggil simulasi, bukan offerer
+const SIGNATURE_GAS = 5_000_000n; // wallet kontrak tidak boleh membuat node bekerja tanpa batas
 
 const EIP712_TYPES = {
   OrderComponents: [
@@ -139,6 +143,10 @@ const toParameters = ({ counter, ...rest }) => ({
   totalOriginalConsiderationItems: BigInt(rest.consideration.length),
 });
 
+const isRpcFailure = (err) =>
+  !(err instanceof BaseError) ||
+  Boolean(err.walk((e) => [HttpRequestError, TimeoutError, LimitExceededRpcError].some((type) => e instanceof type)));
+
 /** Tanyakan langsung ke Seaport: aturan tanda tangannya sama persis dengan saat order dieksekusi. */
 async function isSignatureValid(components, signature) {
   try {
@@ -148,12 +156,33 @@ async function isSignatureValid(components, signature) {
       functionName: 'validate',
       args: [[{ parameters: toParameters(components), signature }]],
       account: VALIDATOR,
+      gas: SIGNATURE_GAS,
     });
     return result === true;
   } catch (err) {
-    if (isRevert(err)) return false;
-    throw err;
+    // Selain gangguan RPC, semua kegagalan berasal dari wallet itu sendiri, termasuk kehabisan gas. Kalau
+    // dilempar, satu wallet kontrak yang jahat bisa menghentikan indexer.
+    if (isRpcFailure(err)) throw err;
+    return false;
   }
+}
+
+/**
+ * Order yang sudah tersimpan: tanda tangan ECDSA milik offerer berlaku selamanya, jadi cukup dihitung
+ * lokal. Wallet kontrak (EIP-1271) bisa berubah pikiran, jadi ditanyakan lagi ke chain.
+ */
+async function isSignatureStillValid({ offerer, components, signature }) {
+  const signer = await recoverAddress({ hash: hashTypedData(typedData(components)), signature }).catch(() => null);
+  return (signer !== null && isAddressEqual(signer, offerer)) || isSignatureValid(components, signature);
+}
+
+/** WETH yang saat ini bisa diambil Seaport dari wallet ini. */
+async function readWethLimit(owner) {
+  const [balance, allowance] = await Promise.all([
+    read(config.weth, wethAbi, 'balanceOf', [owner]),
+    read(config.weth, wethAbi, 'allowance', [owner, config.seaport]),
+  ]);
+  return balance < allowance ? balance : allowance;
 }
 
 /**
@@ -194,6 +223,6 @@ async function readOrderState({ kind, orderHash: hash, offerer, tokenId, priceWe
 
 module.exports = {
   ITEM, EIP712_TYPES, MIN_DURATION, MAX_DURATION, MAX_PRICE, OrderError,
-  buildOrder, newSalt, typedData, orderHash, toParameters, isSignatureValid, readOrderState, readOwner, readTokenURI, confirmedBlock,
+  buildOrder, newSalt, typedData, orderHash, toParameters, isSignatureValid, isSignatureStillValid, readOrderState, readWethLimit, readOwner, readTokenURI, confirmedBlock,
   isRevert,
 };
