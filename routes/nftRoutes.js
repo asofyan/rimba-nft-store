@@ -3,6 +3,7 @@ const { query, body, param, matchedData, validationResult } = require('express-v
 const { authenticateToken, requireRole } = require('../middleware/authenticateToken');
 const { upload } = require('../middleware/upload');
 const fs = require('fs');
+const { isDeepStrictEqual } = require('util');
 const dotenv = require('dotenv');
 const ethereum = require('../ethereum');
 const ipfs = require('../services/ipfs');
@@ -311,8 +312,10 @@ router.get(
  * @swagger
  * /api/nfts/{id}:
  *   put:
- *     summary: Edit an uploaded NFT asset
- *     description: Edit an uploaded NFT asset.
+ *     summary: Edit an NFT (uploader or SuperAdmin)
+ *     description: >
+ *       bidPrice can always change. name, description and attributes are part of the
+ *       metadata, so they can only change before minting; a new metadata file is published.
  *     tags:
  *       - NFTs
  *     security:
@@ -323,7 +326,6 @@ router.get(
  *         required: true
  *         schema:
  *           type: string
- *         description: The NFT ID
  *     requestBody:
  *       required: true
  *       content:
@@ -339,15 +341,20 @@ router.get(
  *                 type: number
  *               attributes:
  *                 type: string
+ *                 description: JSON string.
  *     responses:
  *       200:
  *         description: NFT asset updated successfully.
  *       400:
  *         description: Invalid input.
  *       401:
- *         description: Unauthorized, if the user is not authenticated.
+ *         description: No token provided.
+ *       403:
+ *         description: Not the uploader.
  *       404:
  *         description: NFT not found.
+ *       409:
+ *         description: Metadata is locked because the NFT is minted, or it changed meanwhile.
  *       500:
  *         description: Server error.
  */
@@ -356,6 +363,8 @@ router.put(
   authenticateToken,
   requireRole('SuperAdmin', 'Subscriber'),
   param('id').isMongoId().withMessage('Invalid NFT ID'),
+  body('name').optional().isString().trim().notEmpty().withMessage('Name is required'),
+  body('description').optional().isString().trim().notEmpty().withMessage('Description is required'),
   validate,
   async (req, res, next) => {
     try {
@@ -372,19 +381,43 @@ router.put(
       }
 
       const nft = await NFT.findById(id);
-      if (!nft) {
-        return res.status(404).json({ error: 'NFT not found' });
+      if (!nft) return res.status(404).json({ error: 'NFT not found' });
+      if (!canManage(req.user, nft)) {
+        return res.status(403).json({ error: 'Only the uploader can edit this NFT' });
       }
 
-      // Partial update: only overwrite fields that are provided
-      if (name !== undefined) nft.name = name;
-      if (description !== undefined) nft.description = description;
-      if (bidPrice !== undefined) nft.bidPrice = bidPrice;
-      if (parsedAttributes !== undefined) nft.attributes = parsedAttributes;
+      const current = {
+        name: nft.name,
+        description: nft.description,
+        image: nft.image,
+        attributes: nft.attributes,
+      };
+      const wanted = {
+        ...current,
+        ...(name !== undefined && { name }),
+        ...(description !== undefined && { description }),
+        ...(parsedAttributes !== undefined && { attributes: parsedAttributes }),
+      };
 
-      await nft.save();
+      const filter = { _id: id };
+      const update = bidPrice !== undefined ? { bidPrice } : {};
 
-      res.status(200).json({ message: 'NFT asset updated successfully', nftRecord: nft });
+      if (!isDeepStrictEqual(wanted, current)) {
+        if (nft.minted || nft.mintingAt) {
+          return res.status(409).json({ error: 'Metadata cannot change after minting; only bidPrice can' });
+        }
+        // Terbitkan metadata baru agar URI yang nanti di-mint sama dengan isi database.
+        Object.assign(update, wanted, { metadataURL: await publishMetadata(wanted) });
+        // Gagal bila mint atau edit lain masuk setelah record dibaca di atas.
+        Object.assign(filter, NOT_MINTED, { metadataURL: nft.metadataURL ?? null });
+      }
+
+      const saved = await NFT.findOneAndUpdate(filter, { $set: update }, { returnDocument: 'after' });
+      if (!saved) {
+        return res.status(409).json({ error: 'NFT was changed by another request; reload and try again' });
+      }
+
+      res.status(200).json({ message: 'NFT asset updated successfully', nftRecord: saved.toPublic() });
     } catch (error) {
       next(error);
     }
