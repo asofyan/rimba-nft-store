@@ -23,8 +23,8 @@ Mongoose 9.13 · viem 2.58 · Hardhat 3.25 · OpenZeppelin 5.6.1 · solc 0.8.28
 ## What works today (verifiable)
 
 ```bash
-npm test            # 275 API tests (Jest + Supertest, needs mongod)
-npm run test:contracts   # 11 contract tests (in-memory Hardhat network)
+npm test            # 292 API tests (Jest + Supertest, needs mongod)
+npm run test:contracts   # 12 contract tests (in-memory Hardhat network)
 ```
 
 Smoke test against a running stack:
@@ -36,7 +36,7 @@ curl -s -H "Authorization: Bearer $TOKEN" localhost:3000/api/wallet/balance
 ```
 
 The marketplace is covered by tests against a real local chain. It has not been checked with a real MetaMask,
-a smart wallet (EIP-1271), real Pinata uploads or a public network.
+a smart wallet (EIP-1271, tested with a mock only), real Pinata uploads or a public network.
 
 ## Known gaps / backlog
 
@@ -60,6 +60,12 @@ a smart wallet (EIP-1271), real Pinata uploads or a public network.
 
 Newest first. One entry per decision that a future maintainer could otherwise
 re-litigate.
+
+**2026-12-22 — Second security review fixes.**
+Finality is now undone by any deeper reorg, swapped mints are linked again, and work after a reorg is queued.
+Orders that wait for a check are hidden (`RECHECKING`), because a hidden order is safer than a stale one. Users must
+cancel own offers that could revive before placing new orders. Wallet accounts are free to create, so uploads and
+new accounts are also limited per IP.
 
 **2026-12-22 — Security audit fixes.**
 An audit of the marketplace prototype found that order status read from the chain head could be undone by a

@@ -320,7 +320,7 @@ Use `npm test`, not plain `npx jest`: the MongoDB 7 driver loads modules with a
 dynamic `import()`, which Jest only allows with `--experimental-vm-modules`. The
 npm script passes that flag; without it the database tests hang.
 
-Current status: 275 API tests passing, 11 contract tests passing.
+Current status: 292 API tests passing, 12 contract tests passing.
 
 Suites ignore your `.env` (see `test/helpers/env.js`) and delete all data in their database. Two runs at
 the same time need different values for:
@@ -348,7 +348,7 @@ On a laptop prefix long runs with `caffeinate -i`; tests time out when it sleeps
 | `HHE909` / `No solc version enabled …` or `Function "mcopy" not found` | compiler settings too old for OpenZeppelin 5.6.1 → restore solc `0.8.28` and `evmVersion: 'cancun'` in `eth-nft/hardhat.config.js`, then `npm install` |
 | `npx jest` hangs on database tests | missing `--experimental-vm-modules` → run `npm test` |
 | Browser: CORS error | `CORS_ORIGIN` must equal the frontend origin exactly (`http://localhost:3001`) |
-| Upload rejected | only real JPEG, PNG or WebP files, max 5 MB, 30 uploads per user per 15 min |
+| Upload rejected | only real JPEG, PNG or WebP files, max 5 MB; per 15 min 30 uploads per user and 60 per IP |
 | `EADDRINUSE :3000` | another process holds the port (`lsof -nP -iTCP:3000 -sTCP:LISTEN`) — also do not run the frontend on 3000 |
 
 ## Documentation

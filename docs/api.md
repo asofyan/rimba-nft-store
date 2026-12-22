@@ -29,8 +29,9 @@ Rate limits per 15 minutes answer `429` and are off when `NODE_ENV=test`:
 |---|---|
 | `/login` and `/register` together | 20 per IP |
 | `/api/auth/*` | 60 per IP |
+| New accounts through `/api/auth/siwe/verify` | 10 per IP per hour |
 | `/api/orders*` | 300 per IP |
-| `POST /api/nfts` | 30 per user |
+| `POST /api/nfts` | 30 per user and 60 per IP |
 | `PUT /api/users` with a `password` | 20 per user |
 
 Behind a reverse proxy set `TRUST_PROXY`, or all clients count as one IP.
@@ -212,8 +213,8 @@ contents of `order` plus `signature` to `POST /api/orders` → `201 { "order": O
 the order, so any other fee, recipient, token or price fails with `BAD_SIGNATURE`. At least 50 minutes
 must remain, so submit a one-hour order within 10 minutes.
 
-    { "orderHash": "0x...", "kind": "listing", "status": "active", "reason": null, "nftId": "...",
-      "nftName": "...", "contractAddress": "0x...", "tokenId": "1", "offerer": "0x...",
+    { "orderHash": "0x...", "kind": "listing", "status": "active", "reason": null,
+      "stillExecutable": true, "nftId": "...", "nftName": "...", "contractAddress": "0x...", "tokenId": "1", "offerer": "0x...",
       "priceWei": "...", "currency": "ETH", "feeWei": "...", "royaltyWei": "...", "startTime": "2026-...",
       "endTime": "2026-...", "createdAt": "2026-...", "components": {}, "signature": "0x..." }
 
@@ -222,26 +223,41 @@ must remain, so submit a one-hour order within 10 minutes.
 | Status | Reasons |
 |---|---|
 | `active` | |
-| `inactive` | `NOT_OWNER`, `NOT_APPROVED`, `TOKEN_MISSING`, `ALREADY_OWNER`, `INSUFFICIENT_WETH`. Can become active again |
+| `inactive` | `NOT_OWNER`, `NOT_APPROVED`, `TOKEN_MISSING`, `ALREADY_OWNER`, `INSUFFICIENT_WETH`, `SIGNATURE_INVALID`, `RECHECKING`. Can become active again |
 | `cancelled` | `null` (cancelled on chain), `COUNTER_CHANGED`, `TOKEN_REUSED` |
 | `filled`, `expired` | |
 
+- `stillExecutable`: Seaport could still execute the signature, now or later. True for unexpired `active` and
+  `inactive` orders and for `TOKEN_REUSED`. Only an on-chain cancel or the end time makes it false, so the UI
+  should offer a cancel whenever it is true.
+- `RECHECKING`: something happened on chain and the order waits for its check, usually a few seconds.
+  `GET /api/orders/:orderHash` checks it at once.
+- `SIGNATURE_INVALID`: a contract wallet no longer accepts its own signature.
 - `TOKEN_REUSED`: a reorg gave the token number to another NFT. The site refuses the order, but **the
   signature may still be valid on chain**; the offerer should cancel it there.
-- `filled` and `cancelled` can change back for about 64 blocks if a reorg removes the transaction.
+- `filled` and `cancelled` can change back if a reorg removes the transaction.
 
 | Status | Codes |
 |---|---|
 | 400 | `BAD_KIND`, `BAD_PRICE`, `BAD_NFT`, `BAD_DURATION`, `BAD_TIME`, `BAD_SALT`, `BAD_HASH`, `BAD_SIGNATURE`, `PRICE_TOO_LOW`, `NOT_TRADEABLE`, and every `inactive` reason |
 | 403 | `WALLET_REQUIRED` |
 | 404 | `NFT_NOT_FOUND` |
-| 409 | `DUPLICATE`; `ORDER_EXISTS`, which also returns the `orderHash` in the way |
+| 409 | `DUPLICATE`; `ORDER_EXISTS` and `OFFER_MUST_BE_CANCELLED`, both with `orderHash` (the first) and `orderHashes` (at most 20) |
 
 A wallet can have one live listing and one live offer per token. Cancel on chain before changing a price.
 `ORDER_EXISTS` is also returned until that cancellation has `INDEXER_CONFIRMATIONS` blocks; `error` then
-says it is not final yet. `NOT_TRADEABLE` also covers a mint without enough confirmations.
+says it is not final yet.
 
-`GET /api/orders` takes `nftId`, `offerer`, `kind`, `status`, `page`, `limit` (default 20, max 50) and
+`OFFER_MUST_BE_CANCELLED` protects against old offers that come back to life:
+
+- a new listing is refused while the seller has an unexpired offer of their own for that token;
+- a new offer is refused while the caller has unexpired offers that are inactive for `INSUFFICIENT_WETH` or
+  `NOT_APPROVED`, or `TOKEN_REUSED` offers above their available WETH.
+
+Call `prepare` **before** wrapping WETH or approving: once the wallet has enough WETH and allowance, the old
+offer is active again and no longer refused. `NOT_TRADEABLE` also covers a mint without enough confirmations.
+
+`GET /api/orders` takes `nftId`, `offerer`, `kind`, `status`, `stillExecutable` (only `true`), `page`, `limit` (default 20, max 50) and
 returns the highest price first. `GET /api/orders/:orderHash` → `{ "order": Order }`, re-read from the chain
 at most every 2 seconds. Use it right before buying, accepting or cancelling.
 

@@ -127,19 +127,28 @@ after the 10-minute lock when the metadata was edited in between.
 - The signature is checked by simulating `Seaport.validate`. That call does not check expiry, so the route does.
 - Orders use no conduit and need approval per token. A transfer clears the approval, but an old listing works
   again if the token returns and is approved. Hence one live order per wallet and token, cancelled on chain.
+- An own offer that is inactive now can revive after a sale or a new WETH approval. `assertNoConflict()` refuses new
+  orders until the user cancels it.
 - An order whose token number was reused after a reorg becomes `TOKEN_REUSED` and is never moved to another NFT.
 
 ### Indexer round
 
     check chain ID and contract → last checkpoint hash changed? roll back to a common block
-      → read logs → sync NFT owners and links → write activity → refresh orders → save checkpoint last
-      → expire orders → re-check up to 50 orders, oldest first → every 30 s compare NFT.listing with orders
+      → read logs → link mints → sync owners → write activity → queue affected orders → save checkpoint last
+      → re-read up to 50 owners left by a reorg → expire orders → check up to 50 orders → every 30 s compare NFT.listing with orders
 
 - Every step can be repeated, so a crash is harmless. A failed RPC call throws and never counts as "token gone".
 - Owners are read at the latest confirmed block (`INDEXER_CONFIRMATIONS`), not at the head.
-- `filled` and `cancelled` are re-checked for 64 blocks (or `INDEXER_CONFIRMATIONS` if higher), because a reorg
-  can undo them. A new order is refused until the old one's cancellation is confirmed.
-- Offers touched by a transfer are queued for the periodic check, so many offers cannot stall a round.
+- `filled` and `cancelled` are re-checked for 64 blocks (or `INDEXER_CONFIRMATIONS` if higher), and again after a
+  deeper reorg. A new order is refused until the old one's cancellation is confirmed.
+- A rollback only writes to MongoDB. It releases lost mints, which are linked again when their logs return, and
+  queues owners (`IndexerState.pendingTokens`) and orders. Until their check, queued orders that were active are
+  `inactive` with reason `RECHECKING`, so stale orders are never served as active. Offers queued by a normal
+  transfer keep their status.
+- Half of the 50 order checks are reserved for the orders checked longest ago. Anyone can fill the queue with
+  transfers, but cannot delay the checks of other orders for good.
+- Contract wallets can withdraw a signature, so theirs is checked again each time, with a gas limit. ECDSA
+  signatures of normal wallets are checked locally.
 - Sale parties come from the token's `Transfer` log, not from Seaport's `recipient`.
 
 ## Data model
