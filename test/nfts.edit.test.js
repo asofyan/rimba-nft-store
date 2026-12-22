@@ -6,6 +6,7 @@ const app = require('../app');
 const { publishMetadata } = require('../services/metadata');
 const User = require('../models/User');
 const NFT = require('../models/NFT');
+const { TEST_MONGO_URI } = require('./helpers/db');
 
 const ADDRESS = '0x90F8bf6A479f320ead074411a4B0e7944Ea8c9C1';
 const TRAITS = [{ trait_type: 'Jenis', value: 'Meranti' }];
@@ -26,7 +27,7 @@ const createNft = (extra) =>
     metadataURL: 'old', uploadedBy: seller.id, ...extra,
   });
 
-beforeAll(() => mongoose.connect('mongodb://localhost:27017/rimba-nft-store-test'));
+beforeAll(() => mongoose.connect(TEST_MONGO_URI));
 beforeEach(async () => {
   jest.resetAllMocks();
   publishMetadata.mockResolvedValue('new');

@@ -30,15 +30,20 @@ app.use(cors({ origin: process.env.CORS_ORIGIN || '*' }));
 // Rate limit authentication endpoints (brute-force protection)
 // Dinonaktifkan saat test agar tidak saling mengganggu antar test suite
 if (process.env.NODE_ENV !== 'test') {
-  const authLimiter = require('express-rate-limit')({
-    windowMs: 15 * 60 * 1000, // 15 minutes
-    max: 20,
-    standardHeaders: true,
-    legacyHeaders: false,
-    message: { error: 'Too many attempts, please try again later' }
-  });
-  app.use('/login', authLimiter);
-  app.use('/register', authLimiter);
+  const rateLimit = require('express-rate-limit');
+  const limiter = (limit) =>
+    rateLimit({
+      windowMs: 15 * 60 * 1000, // 15 minutes
+      limit,
+      standardHeaders: true,
+      legacyHeaders: false,
+      message: { error: 'Too many attempts, please try again later' },
+    });
+  const passwordLimiter = limiter(20);
+  app.use('/login', passwordLimiter);
+  app.use('/register', passwordLimiter);
+  app.use('/api/auth', limiter(60)); // satu login wallet = dua request
+  app.use('/api/orders', limiter(300)); // validasi order membaca RPC
 }
 
 // Swagger configuration
@@ -49,14 +54,18 @@ const swaggerSpec = swaggerJsdoc(swaggerConfig);
 app.use('/docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec));
 
 // Serve the uploads and metadata directories
-app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
-app.use('/metadata', express.static(path.join(__dirname, 'metadata')));
+const noSniff = { setHeaders: (res) => res.set('X-Content-Type-Options', 'nosniff') };
+app.use('/uploads', express.static(path.join(__dirname, 'uploads'), noSniff));
+app.use('/metadata', express.static(path.join(__dirname, 'metadata'), noSniff));
 
 // Use the imported routes
 app.use('', authRoutes);
 app.use('/api', userRoutes);
 app.use('/api', nftRoutes);
 app.use('/api', walletRoutes);
+app.use('/api', require('./routes/siweRoutes'));
+app.use('/api', require('./routes/orderRoutes'));
+app.use('/api', require('./routes/marketRoutes'));
 
 // Error handler terpusat (paling akhir)
 app.use(errorHandler);

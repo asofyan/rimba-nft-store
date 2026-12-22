@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { toHttpUrl } = require('../services/ipfs');
 
 const nftSchema = new mongoose.Schema({
   name: String,
@@ -15,13 +16,30 @@ const nftSchema = new mongoose.Schema({
   mintTxHash: String,
   tokenId: String, // uint256 tidak muat di Number
   contractAddress: String,
-  owner: String, // alamat dari event Transfer saat mint
+  owner: String, // disamakan dengan ownerOf oleh services/indexer.js
+  royaltyBps: Number,
+
+  // Listing aktif termurah. Turunan dari Order; hanya ditulis services/orderStore.js.
+  listing: {
+    type: { _id: false, orderHash: String, priceWei: mongoose.Schema.Types.Decimal128, endTime: Date },
+    default: undefined,
+  },
 });
 
 nftSchema.index(
   { contractAddress: 1, tokenId: 1 },
   { unique: true, partialFilterExpression: { tokenId: { $type: 'string' } } }
 );
+nftSchema.index({ owner: 1 });
+nftSchema.index({ 'listing.priceWei': 1 });
+nftSchema.index({ 'attributes.trait_type': 1, 'attributes.value': 1 });
+
+// Klaim mint menahan metadata selama 10 menit, cukup untuk konfirmasi di wallet dan penambangan.
+const MINT_CLAIM_MS = 10 * 60 * 1000;
+nftSchema.statics.metadataEditable = () => ({
+  minted: { $ne: true },
+  $or: [{ mintingAt: null }, { mintingAt: { $lt: new Date(Date.now() - MINT_CLAIM_MS) } }],
+});
 
 // Satu-satunya bentuk NFT yang keluar dari API. Daftar eksplisit, supaya field
 // baru tidak otomatis ikut terbuka ke publik.
@@ -30,8 +48,8 @@ nftSchema.methods.toPublic = function () {
     _id: this._id,
     name: this.name,
     description: this.description,
-    image: this.image,
-    metadataURL: this.metadataURL,
+    image: toHttpUrl(this.image),
+    metadataURL: toHttpUrl(this.metadataURL),
     bidPrice: this.bidPrice ?? null,
     attributes: this.attributes ?? [],
     uploadedBy: this.uploadedBy ?? null,
@@ -40,6 +58,14 @@ nftSchema.methods.toPublic = function () {
     contractAddress: this.contractAddress ?? null,
     owner: this.owner ?? null,
     mintTxHash: this.mintTxHash ?? null,
+    royaltyBps: this.royaltyBps ?? null,
+    listing: this.listing?.orderHash
+      ? {
+          orderHash: this.listing.orderHash,
+          priceWei: this.listing.priceWei.toString(),
+          endTime: this.listing.endTime,
+        }
+      : null,
     createdAt: this._id.getTimestamp(),
   };
 };
@@ -47,7 +73,9 @@ nftSchema.methods.toPublic = function () {
 // Kembalikan record ke "belum di-mint", misalnya setelah chain lokal di-reset.
 nftSchema.statics.CLEAR_MINT = {
   $set: { minted: false },
-  $unset: { mintingAt: 1, mintTxHash: 1, tokenId: 1, contractAddress: 1, owner: 1 },
+  $unset: {
+    mintingAt: 1, mintTxHash: 1, tokenId: 1, contractAddress: 1, owner: 1, royaltyBps: 1, listing: 1,
+  },
 };
 
 const NFT = mongoose.model('NFT', nftSchema);

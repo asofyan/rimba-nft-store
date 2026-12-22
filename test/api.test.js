@@ -6,6 +6,7 @@ const mongoose = require('mongoose');
 const app = require('../app');
 const User = require('../models/User');
 const NFT = require('../models/NFT');
+const { TEST_MONGO_URI } = require('./helpers/db');
 
 const ADMIN = { username: 'test-admin', password: 'adminpass123', ethAddress: '0x48320dcDDf05474BDEF8bDA9Cb848a1333d94a98', role: 'SuperAdmin' };
 const SUBSCRIBER = { username: 'test-seller', password: 'sellerpass123', ethAddress: '0x48320dcDDf05474BDEF8bDA9Cb848a1333d94a98', role: 'Subscriber' };
@@ -32,7 +33,7 @@ async function createSubscriberAndLogin() {
 }
 
 beforeAll(async () => {
-  await mongoose.connect('mongodb://localhost:27017/rimba-nft-store-test');
+  await mongoose.connect(TEST_MONGO_URI);
 });
 
 afterEach(async () => {

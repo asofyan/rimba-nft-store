@@ -1,6 +1,7 @@
 const { spawnSync } = require('child_process');
 const path = require('path');
 const { assertStorageConfig } = require('../services/ipfs');
+const { TEST_MONGO_URI } = require('./helpers/db');
 
 const LOCAL = { PROJECT_URL: 'http://localhost:3000', RPC_URL: 'http://127.0.0.1:8545' };
 
@@ -28,7 +29,7 @@ it('server berhenti dengan pesan jelas', () => {
       PINATA_JWT: '',
       // Bila pengaman gagal, jangan sentuh port dan database dev.
       PORT: '0',
-      MONGO_URI: 'mongodb://localhost:27017/rimba-nft-store-test',
+      MONGO_URI: TEST_MONGO_URI,
     },
     encoding: 'utf8',
     timeout: 20000,

@@ -11,7 +11,7 @@ const userSchema = new mongoose.Schema({
   },
   password: {
     type: String,
-    required: [true, 'Password is required'],
+    required: [function () { return !this.walletAddress; }, 'Password is required'],
     minlength: [6, 'Password must be at least 6 characters long'],
   },
   role: {
@@ -24,6 +24,8 @@ const userSchema = new mongoose.Schema({
     default: true,
   },
   ethAddress: { type: String, required: true },
+  // Terbukti milik user lewat SIWE. ethAddress hanya pengakuan user, jangan dipakai untuk otorisasi.
+  walletAddress: { type: String, unique: true, sparse: true },
   createdAt: {
     type: Date,
     default: Date.now,

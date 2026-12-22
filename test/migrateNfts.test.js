@@ -5,6 +5,7 @@ const ethereum = require('../ethereum');
 const User = require('../models/User');
 const NFT = require('../models/NFT');
 const { migrate } = require('../scripts/migrateNfts');
+const { TEST_MONGO_URI } = require('./helpers/db');
 
 const CONTRACT = '0xe78A0F7E598Cc8b0Bb87894B0F60dD2a88d6a8Ab';
 const OWNER = '0x90F8bf6A479f320ead074411a4B0e7944Ea8c9C1';
@@ -15,7 +16,7 @@ const OLD = new Date(Date.now() - 60 * 60 * 1000);
 
 let admin;
 beforeAll(async () => {
-  await mongoose.connect('mongodb://localhost:27017/rimba-nft-store-test');
+  await mongoose.connect(TEST_MONGO_URI);
   await NFT.init();
 });
 beforeEach(async () => {

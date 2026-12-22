@@ -23,6 +23,7 @@
     "jsonwebtoken": "^9.0.2",
     "mongoose": "^9.13.6",
     "multer": "^2.5.0",
+    "seaport-core": "1.6.7",
     "swagger-jsdoc": "^6.2.8",
     "swagger-ui-express": "^5.0.0",
     "viem": "^2.58.15"
@@ -38,6 +39,9 @@
     "supertest": "^7.2.2"
   },
   "jest": {
+    "setupFiles": [
+      "./test/helpers/env.js"
+    ],
     "testPathIgnorePatterns": [
       "/node_modules/",
       "eth-nft/"

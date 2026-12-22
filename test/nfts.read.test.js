@@ -2,11 +2,12 @@ const request = require('supertest');
 const mongoose = require('mongoose');
 const app = require('../app');
 const NFT = require('../models/NFT');
+const { TEST_MONGO_URI } = require('./helpers/db');
 
 const alice = new mongoose.Types.ObjectId();
 const bob = new mongoose.Types.ObjectId();
 
-beforeAll(() => mongoose.connect('mongodb://localhost:27017/rimba-nft-store-test'));
+beforeAll(() => mongoose.connect(TEST_MONGO_URI));
 afterEach(() => NFT.deleteMany({}));
 afterAll(() => mongoose.disconnect());
 
@@ -56,8 +57,8 @@ describe('GET /api/nfts/:id (publik)', () => {
     const res = await request(app).get(`/api/nfts/${nft._id}`);
     expect(res.status).toBe(200);
     expect(Object.keys(res.body).sort()).toEqual([
-      '_id', 'attributes', 'bidPrice', 'contractAddress', 'createdAt', 'mintTxHash',
-      'minted', 'name', 'owner', 'tokenId', 'uploadedBy',
+      '_id', 'attributes', 'bidPrice', 'contractAddress', 'createdAt', 'listing', 'mintTxHash',
+      'minted', 'name', 'owner', 'royaltyBps', 'tokenId', 'uploadedBy',
     ]);
     expect(res.body.uploadedBy).toBe(String(alice)); // ID saja, tanpa username
   });

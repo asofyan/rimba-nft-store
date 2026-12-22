@@ -11,6 +11,11 @@ const errorHandler = (err, req, res, next) => {
     return res.status(400).json({ error: err.message });
   }
 
+  // Order ditolak saat validasi
+  if (err.name === 'OrderError') {
+    return res.status(err.status).json({ error: err.message, code: err.code });
+  }
+
   // ID Mongo tidak valid
   if (err.name === 'CastError') {
     return res.status(400).json({ error: 'Invalid ID format' });

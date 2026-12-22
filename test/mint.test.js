@@ -10,6 +10,7 @@ const app = require('../app');
 const ethereum = require('../ethereum');
 const User = require('../models/User');
 const NFT = require('../models/NFT');
+const { TEST_MONGO_URI } = require('./helpers/db');
 
 const SELLER_ADDRESS = '0x90F8bf6A479f320ead074411a4B0e7944Ea8c9C1';
 const ADMIN_ADDRESS = '0x48320dcDDf05474BDEF8bDA9Cb848a1333d94a98';
@@ -31,7 +32,7 @@ async function login(role, username = `mint-${role}`, ethAddress = SELLER_ADDRES
 const mint = (nft, auth) => request(app).post(`/api/nfts/${nft._id}/mint`).set('Authorization', auth);
 
 beforeAll(async () => {
-  await mongoose.connect('mongodb://localhost:27017/rimba-nft-store-test');
+  await mongoose.connect(TEST_MONGO_URI);
   await NFT.init(); // index unik harus siap
 });
 beforeEach(() => jest.resetAllMocks());

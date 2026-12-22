@@ -42,6 +42,9 @@ function headers() {
   };
 }
 
+// URI permanen di chain adalah ipfs://CID. Gateway hanya untuk ditampilkan dan boleh berganti.
+const toHttpUrl = (uri) => (uri?.startsWith('ipfs://') ? `${GATEWAY}/ipfs/${uri.slice(7)}` : uri);
+
 /**
  * Upload file (Buffer) ke IPFS. Return { cid, url } atau null jika tidak dikonfigurasi.
  */
@@ -59,7 +62,7 @@ async function pinFile(buffer, filename) {
     throw new Error(`Pinata pinFile failed: ${res.status} ${await res.text()}`);
   }
   const data = await res.json();
-  return { cid: data.IpfsHash, url: `${GATEWAY}/ipfs/${data.IpfsHash}` };
+  return { cid: data.IpfsHash, url: `ipfs://${data.IpfsHash}` };
 }
 
 /**
@@ -77,7 +80,7 @@ async function pinJSON(metadata) {
     throw new Error(`Pinata pinJSON failed: ${res.status} ${await res.text()}`);
   }
   const data = await res.json();
-  return { cid: data.IpfsHash, url: `${GATEWAY}/ipfs/${data.IpfsHash}` };
+  return { cid: data.IpfsHash, url: `ipfs://${data.IpfsHash}` };
 }
 
-module.exports = { assertStorageConfig, isConfigured, pinFile, pinJSON };
+module.exports = { assertStorageConfig, isConfigured, pinFile, pinJSON, toHttpUrl };
