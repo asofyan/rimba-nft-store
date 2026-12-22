@@ -226,8 +226,8 @@ describe('/api/nfts', () => {
     subscriberToken = await createSubscriberAndLogin();
   });
 
-  it('401 tanpa token', async () => {
-    const res = await request(app).get('/api/nfts');
+  it('401 upload tanpa token', async () => {
+    const res = await request(app).post('/api/nfts');
     expect(res.status).toBe(401);
   });
 

@@ -1,5 +1,5 @@
 const express = require('express');
-const { query, body, param, validationResult } = require('express-validator');
+const { query, body, param, matchedData, validationResult } = require('express-validator');
 const { authenticateToken, requireRole } = require('../middleware/authenticateToken');
 const { upload } = require('../middleware/upload');
 const fs = require('fs');
@@ -22,6 +22,9 @@ const validate = (req, res, next) => {
   }
   next();
 };
+
+// ObjectId dimulai dengan waktu pembuatan, jadi urutan _id = urutan upload.
+const SORTS = { newest: { _id: -1 }, oldest: { _id: 1 } };
 
 /**
  * @swagger
@@ -166,28 +169,100 @@ router.post(
  * @swagger
  * /api/nfts:
  *   get:
- *     summary: List all uploaded NFTs with their minting status
- *     description: Retrieve a list of all uploaded NFTs with their status (not minted or minted).
+ *     summary: List NFTs, one page at a time (public)
  *     tags:
  *       - NFTs
- *     security:
- *       - bearerAuth: []
+ *     security: []
+ *     parameters:
+ *       - in: query
+ *         name: page
+ *         schema: { type: integer, minimum: 1, default: 1 }
+ *       - in: query
+ *         name: limit
+ *         schema: { type: integer, minimum: 1, maximum: 50, default: 12 }
+ *       - in: query
+ *         name: sort
+ *         schema: { type: string, enum: [newest, oldest], default: newest }
+ *       - in: query
+ *         name: uploadedBy
+ *         description: Only NFTs uploaded by this user ID.
+ *         schema: { type: string }
  *     responses:
  *       200:
- *         description: List of all uploaded NFTs with their status.
- *       401:
- *         description: Unauthorized, if the user is not authenticated.
+ *         description: Object with items, page, limit, total and totalPages.
+ *       400:
+ *         description: Invalid query.
  *       500:
  *         description: Server error.
  */
-router.get('/nfts', authenticateToken, async (req, res, next) => {
-  try {
-    const nfts = await NFT.find({});
-    res.status(200).json(nfts);
-  } catch (error) {
-    next(error);
+router.get(
+  '/nfts',
+  query(['page', 'limit', 'sort', 'uploadedBy']).not().isArray().withMessage('Query values must not repeat'),
+  query('page').default(1).isInt({ min: 1, max: 100000 }).withMessage('page must be a positive integer').toInt(),
+  query('limit').default(12).isInt({ min: 1, max: 50 }).withMessage('limit must be between 1 and 50').toInt(),
+  query('sort').default('newest').isIn(Object.keys(SORTS)).withMessage('sort must be newest or oldest'),
+  query('uploadedBy').optional().isMongoId().withMessage('Invalid user ID'),
+  validate,
+  async (req, res, next) => {
+    try {
+      // Express 5: req.query read-only, jadi nilai hasil sanitasi dibaca lewat matchedData.
+      const { page, limit, sort, uploadedBy } = matchedData(req);
+      const filter = uploadedBy ? { uploadedBy } : {};
+      const [nfts, total] = await Promise.all([
+        NFT.find(filter).sort(SORTS[sort]).skip((page - 1) * limit).limit(limit),
+        NFT.countDocuments(filter),
+      ]);
+      res.json({
+        items: nfts.map((nft) => nft.toPublic()),
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit),
+      });
+    } catch (error) {
+      next(error);
+    }
   }
-});
+);
+
+/**
+ * @swagger
+ * /api/nfts/{id}:
+ *   get:
+ *     summary: Get one NFT (public)
+ *     tags:
+ *       - NFTs
+ *     security: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: string
+ *     responses:
+ *       200:
+ *         description: The NFT.
+ *       400:
+ *         description: Invalid NFT ID.
+ *       404:
+ *         description: NFT not found.
+ *       500:
+ *         description: Server error.
+ */
+router.get(
+  '/nfts/:id',
+  param('id').isMongoId().withMessage('Invalid NFT ID'),
+  validate,
+  async (req, res, next) => {
+    try {
+      const nft = await NFT.findById(req.params.id);
+      if (!nft) return res.status(404).json({ error: 'NFT not found' });
+      res.json(nft.toPublic());
+    } catch (error) {
+      next(error);
+    }
+  }
+);
 
 /**
  * @swagger
