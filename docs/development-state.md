@@ -44,7 +44,7 @@ to end in Chrome on 2026-12-22.
 | 1 | No bid/buy/transfer | The store can mint but not trade | Contract: listings + escrow; API: `/nfts/:id/bid`, `/buy`, `/transfer` |
 | 2 | `NFT` has no `uploadedBy` | Cannot scope edits/mint to the owner; "my NFTs" impossible | Add `uploadedBy: ObjectId ref User`, backfill, scope routes |
 | 3 | Mint is custodial (single `PRIVATE_KEY`) | Server pays gas; users cannot act on-chain themselves | Per-user signing or meta-transactions |
-| 4 | Chain restarts leave `minted: true` stale, and minting before a redeploy still answers `201` | Gallery shows tokens that do not exist | Reconciliation job or `POST /admin/resync` reading `ownerOf` |
+| 4 | Chain restarts leave `minted: true` stale | Gallery shows tokens that do not exist | Reconciliation job or `POST /admin/resync` reading `ownerOf` |
 | 5 | No pagination on list endpoints | Fine now, breaks at scale | `?page&limit` with defaults |
 | 6 | Role change needs re-login (1 h TTL) | Deactivated user keeps access up to 1 h | Shorter TTL or per-request user lookup |
 | 7 | No audit log for user/admin actions | Cannot reconstruct who did what | `AuditLog` collection written by middleware |
