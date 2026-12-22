@@ -29,9 +29,9 @@ Three storage planes, each with a different lifetime:
 
 The third plane is the fragile one: after a chain restart the contract must be
 redeployed and every `NFT.minted = true` flag refers to a token that no longer
-exists. Until the redeploy, a mint still answers `201`, because a transaction to
-an address without code succeeds. The API does not reconcile this automatically (see
-`development-state.md` → Known gaps).
+exists. Minting refuses to run while no contract is deployed.
+`scripts/migrateNfts.js` brings MongoDB back in line with the chain; run it after
+every redeploy.
 
 ## Module map
 
@@ -44,15 +44,17 @@ an address without code succeeds. The API does not reconcile this automatically 
 | `routes/nftRoutes.js` | Asset upload → metadata, listing, edit, on-chain mint |
 | `routes/walletRoutes.js` | Read ETH balance of the caller's `ethAddress` |
 | `models/User.js` | Schema: `username` (unique), bcrypt-hashed `password`, `role`, `isActive`, `ethAddress`, `createdAt` |
-| `models/NFT.js` | Schema: `name`, `description`, `image`, `metadataURL`, `bidPrice`, `attributes` (Mixed), `minted` |
+| `models/NFT.js` | Schema: `name`, `description`, `image`, `metadataURL`, `bidPrice`, `attributes` (Mixed), `uploadedBy`, and the on-chain fields `minted`, `mintingAt`, `mintTxHash`, `tokenId`, `contractAddress`, `owner`. `toPublic()` is the only shape the API returns |
 | `middleware/authenticateToken.js` | Verifies JWT; `requireRole(...roles)` guard (the RBAC primitive) |
 | `middleware/upload.js` | Multer disk storage, `image/jpeg|png|webp`, 5 MB cap |
 | `middleware/errorHandler.js` | Central mapping: Multer/CastError/duplicate key → 400, everything else → 500 |
 | `services/ipfs.js` | Optional Pinata pinning (`pinFile`, `pinJSON`); returns `null` when `PINATA_JWT` is unset |
+| `services/metadata.js` | Publishes metadata JSON to IPFS or local disk, always under a new URL |
 | `ethereum.js` | viem clients: lazy-loads contract ABI/address, reads balances, simulates, signs and sends `mint` |
 | `eth-nft/` | Hardhat project: `contracts/NFT.sol` (`RimbaNFT`), deploy script, contract tests |
 | `scripts/createAdmin.js` | Seeds a privileged user with an explicit role (bypasses `/register`) |
 | `scripts/migrateRoles.js` | Idempotent migration `Admin` → `SuperAdmin` / `Subscriber` |
+| `scripts/migrateNfts.js` | Idempotent sync of NFT records with the chain; `--dry-run` supported |
 | `swaggerConfig.js` | OpenAPI document served at `/docs` |
 | `test/api.test.js` | Jest + Supertest suite against `rimba-nft-store-test` |
 | `test/mint.test.js` | Mint route with `ethereum.js` mocked: recipient, `minted` flag, BigInt serialization, roles |

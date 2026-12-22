@@ -82,3 +82,10 @@ it('409 bila mint dimulai saat metadata sedang diterbitkan', async () => {
 it('400 bila name kosong', async () => {
   expect((await put(await createNft(), seller.auth, { name: ' ' })).status).toBe(400);
 });
+
+it('bidPrice null mengosongkan harga', async () => {
+  const nft = await createNft({ bidPrice: 1 });
+  const res = await put(nft, seller.auth, { bidPrice: null });
+  expect(res.status).toBe(200);
+  expect(res.body.nftRecord.bidPrice).toBeNull();
+});

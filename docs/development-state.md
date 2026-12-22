@@ -22,7 +22,7 @@ Mongoose 9.13 · viem 2.58 · Hardhat 3.25 · OpenZeppelin 5.6.1 · solc 0.8.28
 ## What works today (verifiable)
 
 ```bash
-npm test            # 32 API tests (Jest + Supertest, needs mongod)
+npm test            # 69 API tests (Jest + Supertest, needs mongod)
 npm run test:contracts   # 5 contract tests (in-memory Hardhat network)
 ```
 
@@ -58,7 +58,7 @@ prevents double mints. Name, description and attributes are locked after minting
 because the token URI is permanent; `bidPrice` stays editable because it only exists
 in our database. The gallery is public and exposes `uploadedBy` as an id, never the
 username. IPFS is mandatory unless both the API and the chain are on localhost.
-Tests: 67 API passing.
+Tests: 69 API passing.
 
 **2026-12-22 — viem replaces web3 in `ethereum.js`.**
 The planned marketplace (Phase 6) is to use seaport-js, which uses viem, so the

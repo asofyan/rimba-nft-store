@@ -284,7 +284,7 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" \
 | POST | `/api/nfts` | SuperAdmin, Subscriber | multipart: `name`, `description`, `image`, `attributes` (JSON string), `bidPrice` |
 | GET | `/api/nfts` | public | one page of NFTs; query `page`, `limit`, `sort`, `uploadedBy` |
 | GET | `/api/nfts/:id` | public | one NFT |
-| PUT | `/api/nfts/:id` | SuperAdmin, Subscriber | partial: `name`, `description`, `bidPrice`, `attributes` |
+| PUT | `/api/nfts/:id` | uploader, SuperAdmin | partial: `name`, `description`, `bidPrice`, `attributes` |
 | POST | `/api/nfts/:id/mint` | uploader, SuperAdmin | no body; mints once, to the uploader's `ethAddress` |
 | GET | `/api/wallet/balance` | auth | ETH balance of the caller's `ethAddress` |
 
@@ -305,7 +305,7 @@ Use `npm test`, not plain `npx jest`: the MongoDB 7 driver loads modules with a
 dynamic `import()`, which Jest only allows with `--experimental-vm-modules`. The
 npm script passes that flag; without it the database tests hang.
 
-Current status: 67 API tests passing, 5 contract tests passing.
+Current status: 69 API tests passing, 5 contract tests passing.
 
 The API suite connects to `mongodb://localhost:27017/rimba-nft-store-test` and
 clears the User/NFT collections between tests; it never touches your dev data.

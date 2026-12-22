@@ -84,3 +84,17 @@ it('tanpa kontrak atau tanpa admin: berhenti tanpa mengubah data', async () => {
   await expect(run()).rejects.toThrow('tidak ditemukan');
   expect((await reload(nft)).minted).toBe(true);
 });
+
+it('URI yang sama: satu token hanya dipakai satu record', async () => {
+  const base = { metadataURL: 'sama', uploadedBy: admin._id };
+  const { uri, ...first } = token('0', 'sama');
+  const belum = await NFT.create({ ...base, name: 'Belum' });
+  const tanpaId = await NFT.create({ ...base, name: 'Tanpa ID', minted: true });
+  const punyaId = await NFT.create({ ...base, name: 'Punya ID', minted: true, ...first });
+  ethereum.listTokens.mockResolvedValue([token('0', 'sama'), token('1', 'sama')]);
+
+  expect(await run()).toMatchObject({ synced: 1, reset: 0 });
+  expect(await reload(belum)).toMatchObject({ minted: false, tokenId: null });
+  expect(await reload(tanpaId)).toMatchObject({ minted: true, tokenId: '1' });
+  expect(await reload(punyaId)).toMatchObject({ minted: true, tokenId: '0' });
+});

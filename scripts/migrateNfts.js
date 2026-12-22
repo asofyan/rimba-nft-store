@@ -50,6 +50,23 @@ async function migrate({ dryRun = false, log = console.log } = {}) {
     if (!uploader) throw new Error(`User "${SUPERADMIN_USERNAME}" tidak ditemukan. Set SUPERADMIN_USERNAME.`);
   }
 
+  // Satu token hanya untuk satu record, walau tokenURI-nya sama. Record yang sudah
+  // punya tokenId didahulukan.
+  const claimed = new Set();
+  const matches = new Map();
+  const marked = nfts.filter((nft) => nft.minted || nft.mintingAt || nft.tokenId);
+  for (const nft of [...marked.filter((n) => n.tokenId), ...marked.filter((n) => !n.tokenId)]) {
+    const token = (await tokensOf(nft.contractAddress)).find(
+      (t) =>
+        t.uri === nft.metadataURL &&
+        (!nft.tokenId || t.tokenId === nft.tokenId) &&
+        !claimed.has(`${t.contractAddress}:${t.tokenId}`)
+    );
+    if (!token) continue;
+    claimed.add(`${token.contractAddress}:${token.tokenId}`);
+    matches.set(nft, token);
+  }
+
   // Reset dulu, baru isi token, supaya index unik (contractAddress, tokenId) tidak bentrok.
   const resets = [];
   const syncs = [];
@@ -68,9 +85,7 @@ async function migrate({ dryRun = false, log = console.log } = {}) {
       continue;
     }
 
-    const token = (await tokensOf(nft.contractAddress)).find(
-      (t) => t.uri === nft.metadataURL && (!nft.tokenId || t.tokenId === nft.tokenId)
-    );
+    const token = matches.get(nft);
     if (token) {
       const same = nft.minted && !nft.mintingAt && TOKEN_FIELDS.every((field) => nft[field] === token[field]);
       if (!same) {
