@@ -42,19 +42,23 @@ to end in Chrome on 2026-12-22.
 | # | Gap | Impact | Sketch of a fix |
 |---|---|---|---|
 | 1 | No bid/buy/transfer | The store can mint but not trade | Contract: listings + escrow; API: `/nfts/:id/bid`, `/buy`, `/transfer` |
-| 2 | `NFT` has no `uploadedBy` | Cannot scope edits/mint to the owner; "my NFTs" impossible | Add `uploadedBy: ObjectId ref User`, backfill, scope routes |
 | 3 | Mint is custodial (single `PRIVATE_KEY`) | Server pays gas; users cannot act on-chain themselves | Per-user signing or meta-transactions |
-| 4 | Chain restarts leave `minted: true` stale | Gallery shows tokens that do not exist | Reconciliation job or `POST /admin/resync` reading `ownerOf` |
-| 5 | No pagination on list endpoints | Fine now, breaks at scale | `?page&limit` with defaults |
+| 5 | No pagination on `/api/users` | Fine now, breaks at scale | `?page&limit` with defaults |
 | 6 | Role change needs re-login (1 h TTL) | Deactivated user keeps access up to 1 h | Shorter TTL or per-request user lookup |
 | 7 | No audit log for user/admin actions | Cannot reconstruct who did what | `AuditLog` collection written by middleware |
-| 8 | Local disk storage by default | Token URIs break if `PROJECT_URL` or files change | Set `PINATA_JWT` in any real environment |
-| 9 | No `GET /api/nfts/:id` | UI fetches the whole list to edit one item | Single-document endpoint |
 
 ## Decision log
 
 Newest first. One entry per decision that a future maintainer could otherwise
 re-litigate.
+
+**2026-12-22 — Stage 2: NFT records carry uploader and token data.**
+Minting takes an NFT id, not a `metadataURI`, and an atomic claim (`mintingAt`)
+prevents double mints. Name, description and attributes are locked after minting
+because the token URI is permanent; `bidPrice` stays editable because it only exists
+in our database. The gallery is public and exposes `uploadedBy` as an id, never the
+username. IPFS is mandatory unless both the API and the chain are on localhost.
+Tests: 67 API passing.
 
 **2026-12-22 — viem replaces web3 in `ethereum.js`.**
 The planned marketplace (Phase 6) is to use seaport-js, which uses viem, so the

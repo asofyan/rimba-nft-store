@@ -31,12 +31,12 @@ both.
 | Capability | SuperAdmin | Subscriber | Client | Endpoint |
 |---|---|---|---|---|
 | Login / register | ✅ | ✅ | ✅ | `POST /login`, `POST /register` |
-| Browse gallery | ✅ | ✅ | ✅ | `GET /api/nfts` |
+| Browse gallery (also without login) | ✅ | ✅ | ✅ | `GET /api/nfts`, `GET /api/nfts/:id` |
 | Own wallet balance | ✅ | ✅ | ✅ | `GET /api/wallet/balance` |
 | Edit own profile | ✅ | ✅ | ✅ | `PUT /api/users` |
 | Sell: upload asset | ✅ | ✅ | ❌ 403 | `POST /api/nfts` |
-| Edit listing | ✅ | ✅ | ❌ 403 | `PUT /api/nfts/:id` |
-| Mint on-chain | ✅ | ✅ | ❌ 403 | `POST /api/nfts/mint` |
+| Edit listing | ✅ | own uploads | ❌ 403 | `PUT /api/nfts/:id` |
+| Mint on-chain | ✅ | own uploads | ❌ 403 | `POST /api/nfts/:id/mint` |
 | List active users | ✅ | ❌ 403 | ❌ 403 | `GET /api/users` |
 | View user status (balance, NFT count, last login) | ✅ | ❌ 403 | ❌ 403 | `GET /api/users/status` |
 | List deactivated users | ✅ | ❌ 403 | ❌ 403 | `GET /api/users/inactive` |
@@ -45,9 +45,9 @@ both.
 
 Deliberate gaps (documented so nobody assumes otherwise):
 
-- `PUT /api/nfts/:id` is **not** owner-scoped: `NFT` has no `ownerId`, so a
-  Subscriber can edit any listing. Acceptable while the gallery is shared; fix
-  by adding `uploadedBy` to the model when per-user listings are introduced.
+- Edit and mint are scoped to `NFT.uploadedBy` by `canManage()` in
+  `routes/nftRoutes.js`. Records without an uploader can only be managed by a
+  SuperAdmin; `scripts/migrateNfts.js` assigns them.
 - Minting does not require the caller to own a wallet balance — the server's
   owner key pays gas.
 
@@ -67,7 +67,7 @@ RBAC is enforced in exactly one place — the API. UI checks are cosmetic.
 a one-line change. Example:
 
 ```js
-router.post('/nfts/mint', authenticateToken, requireRole('SuperAdmin', 'Subscriber'), handler);
+router.post('/nfts/:id/mint', authenticateToken, requireRole('SuperAdmin', 'Subscriber'), handler);
 ```
 
 ### Why the role is in the token

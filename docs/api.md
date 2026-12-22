@@ -37,9 +37,10 @@ annotations on the route files).
 | DELETE | `/api/users/:id` | SuperAdmin | Soft delete (`isActive = false`), keeps the record |
 | PUT | `/api/users/:id/reactivate` | SuperAdmin | Undo a soft delete |
 | POST | `/api/nfts` | SuperAdmin, Subscriber | Upload image + generate metadata (multipart) |
-| GET | `/api/nfts` | any authenticated | All NFT records incl. `minted` |
-| PUT | `/api/nfts/:id` | SuperAdmin, Subscriber | Partial update of `name`, `description`, `bidPrice`, `attributes` |
-| POST | `/api/nfts/mint` | SuperAdmin, Subscriber | Mint `metadataURI` to the caller's `ethAddress` |
+| GET | `/api/nfts` | public | One page of NFTs (`page`, `limit`, `sort`, `uploadedBy`) |
+| GET | `/api/nfts/:id` | public | One NFT |
+| PUT | `/api/nfts/:id` | uploader, SuperAdmin | Partial update; metadata is locked after minting |
+| POST | `/api/nfts/:id/mint` | uploader, SuperAdmin | Mint once, to the uploader's `ethAddress` |
 | GET | `/api/wallet/balance` | any authenticated | ETH balance of the caller's `ethAddress` |
 
 ### POST /register
@@ -98,18 +99,41 @@ before this grows.
 `201 {"message":"NFT asset added successfully","nftRecord":{...}}` — the record
 contains `image` and `metadataURL` as absolute URLs built from `PROJECT_URL`.
 
-### POST /api/nfts/mint
+### NFT object
 
-```json
-{ "metadataURI": "http://localhost:3000/metadata/metadata-1716.json" }
-```
+Every NFT endpoint returns this shape. Missing on-chain values are `null`.
 
-`201 {"message":"NFT minted successfully","receipt":{...}}` · `400` empty URI ·
-`500` contract not compiled or `CONTRACT_ADDRESS` unset / no funds / revert.
-`receipt` is the viem transaction receipt (`status: "success"`). The server signs with
-`PRIVATE_KEY` (contract owner) and pays gas; the token goes to the caller's
-`ethAddress`. `metadataURI` should equal the `metadataURL` of an existing record
-so that record is flagged `minted: true`.
+    { "_id": "...", "name": "...", "description": "...", "image": "https://...",
+      "metadataURL": "https://...", "bidPrice": 0.1, "attributes": [],
+      "uploadedBy": "<user id>", "minted": true, "tokenId": "0",
+      "contractAddress": "0x...", "owner": "0x...", "mintTxHash": "0x...",
+      "createdAt": "2026-..." }
+
+`tokenId` is a string because a uint256 does not fit a JSON number. `owner` is the
+address at mint time; later transfers are not tracked. The uploader's username is
+not exposed because it is also the login name.
+
+### GET /api/nfts
+
+Query: `page` (default 1), `limit` (default 12, max 50), `sort` (`newest` or
+`oldest`), `uploadedBy` (user ID). Invalid values answer `400`.
+
+`200 {"items":[NFT],"page":1,"limit":12,"total":1,"totalPages":1}`
+
+### PUT /api/nfts/:id
+
+`200 {"message":"...","nftRecord":NFT}`. `bidPrice` can always change. Changing
+`name`, `description` or `attributes` publishes a new metadata file and is only
+possible before minting; afterwards the answer is `409`. `403` when the caller is
+not the uploader or a SuperAdmin.
+
+### POST /api/nfts/:id/mint
+
+No body. `201 {"message":"NFT minted successfully","nftRecord":NFT,"receipt":{...}}`.
+`403` not the uploader · `404` unknown NFT · `409` already minted, mint in progress,
+or uploader account missing · `500` chain or contract failure. The server signs with
+`PRIVATE_KEY` and pays gas. If a mint fails after its transaction was signed, the NFT
+stays locked until `scripts/migrateNfts.js` has checked the chain.
 
 ### GET /api/wallet/balance
 
@@ -123,5 +147,5 @@ so that record is flagged `minted: true`.
 | Bid on an NFT | ❌ Only `NFT.bidPrice` (a display number) exists; no endpoint, no bidding logic |
 | Buy / settle a sale | ❌ No payment or escrow flow |
 | Transfer a minted NFT | ❌ The contract inherits ERC-721 `transferFrom`, but no API exposes it |
-| Pagination / filtering | ❌ Both list endpoints return everything |
+| Pagination of `/api/users` | ❌ Returns everything |
 | Refresh tokens / logout server-side | ❌ JWTs are stateless and valid until they expire |

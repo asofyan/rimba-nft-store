@@ -53,35 +53,20 @@ module.exports = {
         NFT: {
           type: 'object',
           properties: {
-            _id: {
-              type: 'string',
-              description: 'NFT ID',
-            },
-            ownerId: {
-              type: 'string',
-              description: 'Owner User ID',
-            },
-            name: {
-              type: 'string',
-              description: 'Name of the NFT',
-            },
-            description: {
-              type: 'string',
-              description: 'Description of the NFT',
-            },
-            imageUrl: {
-              type: 'string',
-              description: 'URL of the NFT image',
-            },
-            bidPrice: {
-              type: 'number',
-              description: 'Bid price of the NFT',
-            },
-            createdAt: {
-              type: 'string',
-              format: 'date-time',
-              description: 'Creation date of the NFT',
-            },
+            _id: { type: 'string', description: 'NFT ID' },
+            name: { type: 'string' },
+            description: { type: 'string' },
+            image: { type: 'string', description: 'Image URL' },
+            metadataURL: { type: 'string', description: 'Token URI used when minting' },
+            bidPrice: { type: 'number', nullable: true },
+            attributes: { type: 'array', items: { type: 'object' } },
+            uploadedBy: { type: 'string', nullable: true, description: 'Uploader user ID' },
+            minted: { type: 'boolean' },
+            tokenId: { type: 'string', nullable: true, description: 'uint256 as a decimal string' },
+            contractAddress: { type: 'string', nullable: true },
+            owner: { type: 'string', nullable: true, description: 'Token owner address at mint time' },
+            mintTxHash: { type: 'string', nullable: true },
+            createdAt: { type: 'string', format: 'date-time' },
           },
         },
       },

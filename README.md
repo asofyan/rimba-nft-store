@@ -158,7 +158,7 @@ CORS_ORIGIN=http://localhost:3001
 | `PRIVATE_KEY` | **yes for minting** | Private key of the **contract owner** (the deployer). Test-only key; never commit |
 | `PROJECT_URL` | yes | Public base URL used to build image/metadata URLs stored in the NFT documents |
 | `CORS_ORIGIN` | recommended | Allowed browser origin (default `*`). Must match the frontend URL exactly (protocol + port) |
-| `PINATA_JWT` | no | Enables IPFS uploads; without it files stay on disk |
+| `PINATA_JWT` | **required outside localhost** | Enables IPFS uploads; without it files stay on disk |
 | `PINATA_GATEWAY` | no (`https://gateway.pinata.cloud`) | IPFS gateway prefix |
 
 Notes:
@@ -194,6 +194,11 @@ npx hardhat run scripts/deploy.js --network local   # or: npm run deploy:local
 cd ..
 grep CONTRACT_ADDRESS .env   # sanity check
 ```
+
+After every restart of the local chain, sync the database with it:
+
+    node scripts/migrateNfts.js --dry-run   # preview
+    node scripts/migrateNfts.js
 
 ### 6. Seed the first SuperAdmin
 
@@ -250,8 +255,8 @@ TOKEN=$(curl -s -X POST http://localhost:3000/login \
 curl -s -H "Authorization: Bearer $TOKEN" http://localhost:3000/api/wallet/balance
 # -> {"address":"0x90F8...","balance":"999.99..."}
 
-# list NFTs
-curl -s -H "Authorization: Bearer $TOKEN" http://localhost:3000/api/nfts
+# list NFTs (public)
+curl -s 'http://localhost:3000/api/nfts?page=1&limit=12&sort=newest'
 
 # upload an asset (SuperAdmin or Subscriber)
 curl -s -X POST -H "Authorization: Bearer $TOKEN" \
@@ -259,10 +264,9 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" \
   -F "image=@./some.png" -F "bidPrice=0.5" \
   http://localhost:3000/api/nfts
 
-# mint it on-chain (SuperAdmin or Subscriber). metadataURI must equal the returned metadataURL
-curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"metadataURI":"http://localhost:3000/metadata/metadata-....json"}' \
-  http://localhost:3000/api/nfts/mint
+# mint it on-chain (uploader or SuperAdmin). <id> is nftRecord._id from the upload
+curl -s -X POST -H "Authorization: Bearer $TOKEN" \
+  http://localhost:3000/api/nfts/<id>/mint
 ```
 
 ## API
@@ -278,9 +282,10 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/
 | DELETE | `/api/users/:id` | SuperAdmin | soft delete (`isActive = false`) |
 | PUT | `/api/users/:id/reactivate` | SuperAdmin | reactivate |
 | POST | `/api/nfts` | SuperAdmin, Subscriber | multipart: `name`, `description`, `image`, `attributes` (JSON string), `bidPrice` |
-| GET | `/api/nfts` | auth | all NFTs + `minted` flag |
+| GET | `/api/nfts` | public | one page of NFTs; query `page`, `limit`, `sort`, `uploadedBy` |
+| GET | `/api/nfts/:id` | public | one NFT |
 | PUT | `/api/nfts/:id` | SuperAdmin, Subscriber | partial: `name`, `description`, `bidPrice`, `attributes` |
-| POST | `/api/nfts/mint` | SuperAdmin, Subscriber | body `{ metadataURI }`; mints to the caller's `ethAddress` |
+| POST | `/api/nfts/:id/mint` | uploader, SuperAdmin | no body; mints once, to the uploader's `ethAddress` |
 | GET | `/api/wallet/balance` | auth | ETH balance of the caller's `ethAddress` |
 
 Full request/response schemas: <http://localhost:3000/docs>.
@@ -300,7 +305,7 @@ Use `npm test`, not plain `npx jest`: the MongoDB 7 driver loads modules with a
 dynamic `import()`, which Jest only allows with `--experimental-vm-modules`. The
 npm script passes that flag; without it the database tests hang.
 
-Current status: 32 API tests passing, 5 contract tests passing.
+Current status: 67 API tests passing, 5 contract tests passing.
 
 The API suite connects to `mongodb://localhost:27017/rimba-nft-store-test` and
 clears the User/NFT collections between tests; it never touches your dev data.

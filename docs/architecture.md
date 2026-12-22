@@ -92,30 +92,22 @@ multer → uploads/<field>-<ts>-<rand>.<ext>
 `PROJECT_URL` must be the URL the *client* can reach, because the stored
 `image`/`metadataURL` are absolute URLs.
 
-### Mint (`POST /api/nfts/mint`)
+### Mint (`POST /api/nfts/:id/mint`)
 
-```
-{ metadataURI }
-  → requireRole (privileged roles)
-  → User.findById(req.user.id) → recipient = user.ethAddress
-  → ethereum.mintNFT(recipient, metadataURI)
-      getContract()  ← ABI from eth-nft/artifacts/.../RimbaNFT.json
-                       address from CONTRACT_ADDRESS
-      sign with PRIVATE_KEY (contract owner — mint() is onlyOwner)
-      simulateContract → a revert (e.g. not the owner) fails before sending
-      writeContract → waitForTransactionReceipt
-      receipt.status must be 'success', otherwise throw
-  → NFT.findOneAndUpdate({ metadataURL: metadataURI }, { minted: true })
-  → 201 { receipt }
-```
+    requireRole → uploader or SuperAdmin
+      → recipient = ethAddress of the uploader
+      → claim: findOneAndUpdate({ minted: false, mintingAt: null }) sets mintingAt
+          no match → 409, so concurrent requests cannot mint twice
+      → ethereum.mintNFT: check contract code → simulate → sign → store mintTxHash → send
+      → read tokenId and owner from the Transfer event
+      → save minted, tokenId, contractAddress, owner; clear mintingAt → 201
 
-Consequences worth remembering:
-
-- Minting is **custodial**: the server holds the owner key and pays gas; the
-  user never signs. The token is minted *to* the user's address.
-- `NFT.minted` is linked to the record only by exact `metadataURL` string match.
-- An admin can mint the same `metadataURI` twice — the contract does not dedupe
-  by URI, so this mints a second token id.
+- Minting is **custodial**: the server holds the owner key and pays gas.
+- A failure before signing releases the claim. A failure after signing keeps it,
+  because the transaction may still land. `scripts/migrateNfts.js` settles it after
+  10 minutes by looking for the token on-chain.
+- Sends are queued in one process because all mints share one account nonce. Running
+  several API processes needs a shared lock first.
 
 ## Data model
 
@@ -132,10 +124,10 @@ createdAt           attributes      └────────── points at 
 lastLoginAt          minted
 ```
 
-There is **no foreign key between `User` and `NFT`** — an NFT record does not
-say who uploaded it, and on-chain ownership is only visible on the chain. This
-is the main structural obstacle to per-user listings/„my NFTs" (see
-`development-state.md`).
+`NFT.uploadedBy` references the uploading user. `NFT.owner` is the on-chain owner at
+mint time. `(contractAddress, tokenId)` is unique. A redeploy on a fresh local chain
+gives the same contract address and restarts token ids at 0, so records are matched to
+tokens by `tokenURI`; run `scripts/migrateNfts.js` after every chain reset.
 
 ## Error handling
 
@@ -167,7 +159,7 @@ input","details":[...]}` instead — that shape is what the frontend renders.
 |---|---|
 | Single owner key | One key mints everything; no per-user signing, no user-funded gas |
 | Local disk default | Without Pinata, token URIs break if `PROJECT_URL` changes or files are deleted |
-| No pagination | `GET /api/nfts` and `GET /api/users` return everything |
-| No reconciliation | Chain restarts leave stale `minted: true` flags |
+| No user pagination | `GET /api/users` returns everything |
+| Manual reconciliation | `scripts/migrateNfts.js` reads every token; an indexer replaces it in Stage 3 |
 | Role in JWT | A role change only takes effect after the token expires (1 h) or re-login |
 | No audit log | User deactivation and role changes are not recorded anywhere |
