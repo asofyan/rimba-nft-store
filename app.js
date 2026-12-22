@@ -23,7 +23,7 @@ for (const dir of ['uploads', 'metadata']) {
 
 // Middleware
 app.use(express.json());
-// Web3 v4 mengembalikan BigInt — konversi otomatis ke string saat serialisasi JSON
+// viem mengembalikan BigInt — konversi otomatis ke string saat serialisasi JSON
 app.set('json replacer', (key, value) => (typeof value === 'bigint' ? value.toString() : value));
 app.use(cors({ origin: process.env.CORS_ORIGIN || '*' }));
 

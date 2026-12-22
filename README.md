@@ -1,8 +1,8 @@
 # Rimba NFT Store — Backend
 
-REST API for the Rimba NFT Store. Express + MongoDB + Web3, with JWT auth and
+REST API for the Rimba NFT Store. Express + MongoDB + viem, with JWT auth and
 role-based access (SuperAdmin/Subscriber/Client), NFT asset upload, and on-chain minting of the
-`RimbaNFT` ERC-721 contract (OpenZeppelin 5) on a local Ganache chain.
+`RimbaNFT` ERC-721 contract (OpenZeppelin 5) on a local Hardhat node.
 
 Everything runs locally: no paid RPC, no cloud database, and IPFS/Pinata is optional.
 
@@ -10,21 +10,21 @@ Everything runs locally: no paid RPC, no cloud database, and IPFS/Pinata is opti
 
 | Layer | Tech |
 |---|---|
-| HTTP | Express 4, express-validator, express-rate-limit |
-| Database | MongoDB 7 + Mongoose 8 |
+| HTTP | Express 5, express-validator, express-rate-limit |
+| Database | MongoDB 7 + Mongoose 9 |
 | Auth | JWT (bcrypt-hashed passwords), roles `SuperAdmin` / `Subscriber` / `Client` |
 | Uploads | Multer (JPEG/PNG/WebP, max 5 MB, disk storage) |
-| Chain | Web3 4 → Ganache (`chainId 1337`) |
-| Contract | Solidity 0.8.20, Hardhat 3, OpenZeppelin 5 (ERC-721 + ERC721URIStorage) |
+| Chain | viem 2 → Hardhat node (`chainId 1337`) |
+| Contract | Solidity 0.8.28 (EVM `cancun`), Hardhat 3, OpenZeppelin 5.6 (ERC-721 + ERC721URIStorage) |
 | Docs | Swagger UI at `/docs` |
 | Tests | Jest + Supertest (API), Hardhat/Mocha (contract) |
 
 ## Requirements
 
-- **Node.js 20+** (verified on Node 22.23, npm 10.9)
+- **Node.js 22.13+** (required by Hardhat 3; verified on Node 22.23)
 - **MongoDB 7** reachable at `mongodb://127.0.0.1:27017`
   (local install, Docker, or a standalone tarball — see below)
-- Nothing else: Ganache and Hardhat are npm dev dependencies.
+- Nothing else: Hardhat (compiler + local chain) is an npm dev dependency.
 
 ## Repository layout
 
@@ -43,7 +43,7 @@ eth-nft/                smart contract + Hardhat project (separate ESM package)
   contracts/NFT.sol           RimbaNFT
   scripts/deploy.js           deploy + write CONTRACT_ADDRESS into ../.env
   test/RimbaNFT.test.js       contract tests (in-memory network)
-test/api.test.js        API tests (Jest + Supertest)
+test/                   API tests (Jest + Supertest): api, mint, ethereum
 uploads/                uploaded images   (gitignored, created at boot)
 metadata/               generated ERC-721 metadata JSON (gitignored)
 ```
@@ -64,13 +64,13 @@ npm install
 # 2. Create .env from the template and set JWT_SECRET (openssl rand -hex 32)
 cp .env.example .env
 
-# 3. Local chain, funded with the account whose PRIVATE_KEY is in .env (10 ETH)
-npx ganache --port 8545 --chain.chainId 1337 \
-  --wallet.accounts="0x4f3edf983ac636a65a842ce7c78d9aa706d3b113bce9c46f30d7d21715b23b1d,0x3635C9ADC5DEA00000"
+# 3. Local chain on :8545, in its own terminal (keeps running). Funds the
+#    account whose PRIVATE_KEY is in .env.example with 1000 ETH
+(cd eth-nft && npx hardhat node)
 
 # 4. Compile + deploy (writes CONTRACT_ADDRESS back into .env automatically)
 (cd eth-nft && npx hardhat compile)
-(cd eth-nft && npx hardhat run scripts/deploy.js --network ganache)
+(cd eth-nft && npx hardhat run scripts/deploy.js --network local)
 
 # 5. First SuperAdmin (password >= 6 chars, ETH address must be a valid address)
 node scripts/createAdmin.js admin admin123 0x90F8bf6A479f320ead074411a4B0e7944Ea8c9C1
@@ -85,10 +85,11 @@ Then:
 - API: <http://localhost:3000>
 - Swagger UI: <http://localhost:3000/docs>
 
-The **deploy step must run after every Ganache restart** — a restarted chain has
-no bytecode at the old address. `scripts/deploy.js` rewrites `CONTRACT_ADDRESS`
+The **deploy step must run after every chain restart** — the Hardhat node keeps
+its state in memory, so a restarted chain has no bytecode at the old address. `scripts/deploy.js` rewrites `CONTRACT_ADDRESS`
 in `.env` for you (the address is usually identical, because it is the first
-transaction of the same deployer account).
+transaction of the same deployer account). If the address did change, restart the
+API: it reads `.env` only at startup.
 
 ---
 
@@ -100,11 +101,11 @@ transaction of the same deployer account).
 npm install
 ```
 
-> `@openzeppelin/contracts` is pinned to **5.0.2** on purpose. `^5.0.2` resolves
-> to 5.6.x, which requires `pragma solidity ^0.8.24` and the Cancun `mcopy`
-> opcode — Hardhat here compiles with 0.8.20 / EVM `shanghai` (`HHE909`/`HHE910`
-> compile errors otherwise). If you bump the compiler in
-> `eth-nft/hardhat.config.js`, you may unpin it.
+> `@openzeppelin/contracts` is pinned to exactly **5.6.1** so contract code only
+> changes on purpose. It needs solc ≥ 0.8.24 and the Cancun `mcopy` opcode, which
+> is why `eth-nft/hardhat.config.js` sets solc 0.8.28 with `evmVersion: 'cancun'`.
+> Change the two together. `package-lock.json` is tracked; commit it with any
+> dependency change.
 
 ### 2. MongoDB
 
@@ -140,7 +141,7 @@ Minimum working `.env`:
 PORT=3000
 MONGO_URI=mongodb://127.0.0.1:27017/rimba-nft-store
 JWT_SECRET=<openssl rand -hex 32>
-GANACHE_RPC_URL=http://127.0.0.1:8545
+RPC_URL=http://127.0.0.1:8545
 CONTRACT_ADDRESS=          # leave empty; filled in by eth-nft/scripts/deploy.js
 PRIVATE_KEY=0x4f3edf983ac636a65a842ce7c78d9aa706d3b113bce9c46f30d7d21715b23b1d
 PROJECT_URL=http://localhost:3000
@@ -152,7 +153,7 @@ CORS_ORIGIN=http://localhost:3001
 | `PORT` | no (3000) | HTTP port |
 | `MONGO_URI` | no (`mongodb://localhost/rimba-nft-store`) | MongoDB connection string |
 | `JWT_SECRET` | **yes** | Signs/verifies JWTs. Rotating it invalidates all existing tokens (clients get `403 Invalid token`). Generate: `openssl rand -hex 32` |
-| `GANACHE_RPC_URL` | no (`http://127.0.0.1:8545`) | Chain RPC endpoint |
+| `RPC_URL` | no (`http://127.0.0.1:8545`) | Chain RPC endpoint. The old name `GANACHE_RPC_URL` still works as a fallback |
 | `CONTRACT_ADDRESS` | **yes for minting** | Deployed `RimbaNFT` address; auto-filled by the deploy script |
 | `PRIVATE_KEY` | **yes for minting** | Private key of the **contract owner** (the deployer). Test-only key; never commit |
 | `PROJECT_URL` | yes | Public base URL used to build image/metadata URLs stored in the NFT documents |
@@ -162,30 +163,34 @@ CORS_ORIGIN=http://localhost:3001
 
 Notes:
 
-- `PRIVATE_KEY` must control the **same account** Ganache funds, and that
-  account must be the contract owner — `mint()` is `onlyOwner`.
+- `PRIVATE_KEY` must control the **same account** the Hardhat node funds, and
+  that account must be the contract owner — `mint()` is `onlyOwner`.
 - Without `PINATA_JWT`, images go to `uploads/` and metadata to `metadata/`,
   both served statically (`/uploads/...`, `/metadata/...`). The NFT therefore
   only resolves while the server runs.
 - `CORS_ORIGIN` mismatch is the single most common "frontend can't reach API"
   cause; the error appears in the browser console, not in the server log.
 
-### 4. Ganache
+### 4. Local chain (Hardhat node)
 
 ```bash
-npx ganache --port 8545 --chain.chainId 1337 \
-  --wallet.accounts="0x<PRIVATE_KEY from .env>,0x3635C9ADC5DEA00000"
+cd eth-nft
+npx hardhat node     # or: npm run node
 ```
 
-`0x3635C9ADC5DEA00000` = 10 ETH. Keep `chainId` at 1337 (Hardhat network config
-expects it). If you also want MetaMask accounts, add more key/balance pairs.
+It listens on `127.0.0.1:8545` and runs in the foreground, so give it its own
+terminal. The `node` network in `eth-nft/hardhat.config.js` sets `chainId` 1337
+and funds one account, the test key from `.env.example`, with 1000 ETH. If you
+use another `PRIVATE_KEY` or want extra MetaMask accounts, add
+`{ privateKey, balance }` entries (balance in wei) to `networks.node.accounts`.
+Test keys only. Keep `chainId` at 1337: the `local` network expects it.
 
 ### 5. Compile and deploy the contract
 
 ```bash
 cd eth-nft
 npx hardhat compile
-npx hardhat run scripts/deploy.js --network ganache
+npx hardhat run scripts/deploy.js --network local   # or: npm run deploy:local
 cd ..
 grep CONTRACT_ADDRESS .env   # sanity check
 ```
@@ -201,8 +206,8 @@ node scripts/createAdmin.js <username> <password> <ethAddress> [role]
 ```
 
 Re-running it on an existing username sets that role and reactivates the
-account. The `ethAddress` is where minted NFTs go — use a valid address, e.g.
-another Ganache account.
+account. The `ethAddress` is where minted NFTs go — use a valid address you
+control.
 
 Legacy databases with the old `Admin` role can be migrated (idempotent):
 
@@ -288,11 +293,14 @@ limited to 20 requests / 15 min (disabled when `NODE_ENV=test`).
 
 ```bash
 npm test                     # API tests — needs a running mongod, uses DB rimba-nft-store-test
-NODE_ENV=test npx jest --runInBand
-npm run test:contracts       # contract tests — in-memory network, no ganache needed
+npm run test:contracts       # contract tests — in-memory network, no running node needed
 ```
 
-Current status: 24 API tests passing, 5 contract tests passing.
+Use `npm test`, not plain `npx jest`: the MongoDB 7 driver loads modules with a
+dynamic `import()`, which Jest only allows with `--experimental-vm-modules`. The
+npm script passes that flag; without it the database tests hang.
+
+Current status: 30 API tests passing, 5 contract tests passing.
 
 The API suite connects to `mongodb://localhost:27017/rimba-nft-store-test` and
 clears the User/NFT collections between tests; it never touches your dev data.
@@ -306,9 +314,12 @@ clears the User/NFT collections between tests; it never touches your dev data.
 | `403 Invalid token` on every request | `JWT_SECRET` changed since the token was issued → log in again |
 | Mint fails: `Contract build not found` | run `npx hardhat compile` in `eth-nft/` |
 | Mint fails: `CONTRACT_ADDRESS is not set` | deploy step skipped → run the deploy script |
-| Mint fails: `Invalid address` / tx reverts | Ganache restarted (chain state wiped) → redeploy contract; also verify `PRIVATE_KEY` is the owner |
-| Mint fails: `Insufficient funds for gas * price + value` | funded account missing — start Ganache with `--wallet.accounts="0x<PRIVATE_KEY>,0x3635C9ADC5DEA00000"` |
-| `HHE909` / `No solc version enabled …` or `Function "mcopy" not found` | OpenZeppelin drifted to 5.6.x → `npm i -E @openzeppelin/contracts@5.0.2` |
+| Mint returns `201` but no token exists (NFT count stays 0) | Hardhat node restarted (chain state wiped): a transaction to an address without code succeeds → redeploy the contract |
+| Mint fails: `Invalid Ethereum address` | the user's `ethAddress` is not valid → fix it with `PUT /api/users` |
+| Mint fails: `OwnableUnauthorizedAccount` | `PRIVATE_KEY` is not the contract owner → deploy with, and use, the same key |
+| Mint or deploy fails: not enough funds | the `PRIVATE_KEY` account is not funded → use the key from `.env.example`, or add yours to `networks.node.accounts` in `eth-nft/hardhat.config.js` and restart the node |
+| `HHE909` / `No solc version enabled …` or `Function "mcopy" not found` | compiler settings too old for OpenZeppelin 5.6.1 → restore solc `0.8.28` and `evmVersion: 'cancun'` in `eth-nft/hardhat.config.js`, then `npm install` |
+| `npx jest` hangs on database tests | missing `--experimental-vm-modules` → run `npm test` |
 | Browser: CORS error | `CORS_ORIGIN` must equal the frontend origin exactly (`http://localhost:3001`) |
 | Upload rejected | only `image/jpeg`, `image/png`, `image/webp`, max 5 MB |
 | `EADDRINUSE :3000` | another process holds the port (`lsof -nP -iTCP:3000 -sTCP:LISTEN`) — also do not run the frontend on 3000 |
@@ -325,4 +336,4 @@ Living docs in [`docs/`](docs/README.md) — keep them in sync with the code:
 ## Related
 
 Frontend: see `../frontend/README.md` (React app, must run on a port other than
-3000 and point `REACT_APP_API_URL` at this server).
+3000 and point `VITE_API_URL` at this server).

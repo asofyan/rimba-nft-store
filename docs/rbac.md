@@ -93,8 +93,8 @@ Rules of thumb:
 - Never add a back door that lets `/register` set a role.
 - After changing roles in the DB, users must log in again to receive a token
   with the new role.
-- Seeded privileged users must be given a real (Ganache) address if they are
-  expected to hold minted NFTs.
+- Seeded privileged users must be given a real address they control if they
+  are expected to hold minted NFTs.
 
 ## Adding a new role — checklist
 

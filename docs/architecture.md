@@ -12,7 +12,7 @@
 │         ─ middleware/{authenticateToken,upload,errorHandler}  │
 │         ─ models/{User,NFT}  ── Mongoose ──►  MongoDB :27017  │
 │         ─ services/ipfs.js   ──► Pinata (optional)           │
-│         ─ ethereum.js        ──► JSON-RPC ──► Ganache :8545  │
+│         ─ ethereum.js        ──► JSON-RPC ──► Hardhat :8545  │
 │                                   │                          │
 │  static: /uploads, /metadata      └─ RimbaNFT (ERC-721)      │
 │  docs:   /docs (Swagger UI)                                  │
@@ -25,11 +25,12 @@ Three storage planes, each with a different lifetime:
 |---|---|---|
 | MongoDB `rimba-nft-store` | users, NFT records, mint flags | DB is dropped |
 | Disk `uploads/`, `metadata/` | images and ERC-721 metadata JSON | files are deleted |
-| Ganache chain | contract bytecode, token ownership, balances | **every Ganache restart** |
+| Hardhat node (in memory) | contract bytecode, token ownership, balances | **every node restart** |
 
 The third plane is the fragile one: after a chain restart the contract must be
 redeployed and every `NFT.minted = true` flag refers to a token that no longer
-exists. The API does not reconcile this automatically (see
+exists. Until the redeploy, a mint still answers `201`, because a transaction to
+an address without code succeeds. The API does not reconcile this automatically (see
 `development-state.md` → Known gaps).
 
 ## Module map
@@ -48,12 +49,14 @@ exists. The API does not reconcile this automatically (see
 | `middleware/upload.js` | Multer disk storage, `image/jpeg|png|webp`, 5 MB cap |
 | `middleware/errorHandler.js` | Central mapping: Multer/CastError/duplicate key → 400, everything else → 500 |
 | `services/ipfs.js` | Optional Pinata pinning (`pinFile`, `pinJSON`); returns `null` when `PINATA_JWT` is unset |
-| `ethereum.js` | Lazy-loads contract ABI/address, reads balances, signs and sends `mint` |
+| `ethereum.js` | viem clients: lazy-loads contract ABI/address, reads balances, simulates, signs and sends `mint` |
 | `eth-nft/` | Hardhat project: `contracts/NFT.sol` (`RimbaNFT`), deploy script, contract tests |
 | `scripts/createAdmin.js` | Seeds a privileged user with an explicit role (bypasses `/register`) |
 | `scripts/migrateRoles.js` | Idempotent migration `Admin` → `SuperAdmin` / `Subscriber` |
 | `swaggerConfig.js` | OpenAPI document served at `/docs` |
 | `test/api.test.js` | Jest + Supertest suite against `rimba-nft-store-test` |
+| `test/mint.test.js` | Mint route with `ethereum.js` mocked: recipient, `minted` flag, BigInt serialization, roles |
+| `test/ethereum.test.js` | Address validation in `ethereum.js`, no chain needed |
 
 ## Request flows
 
@@ -99,8 +102,9 @@ multer → uploads/<field>-<ts>-<rand>.<ext>
       getContract()  ← ABI from eth-nft/artifacts/.../RimbaNFT.json
                        address from CONTRACT_ADDRESS
       sign with PRIVATE_KEY (contract owner — mint() is onlyOwner)
-      pre-flight: estimateGas, gasPrice, balance check
-      sendRawTransaction → receipt
+      simulateContract → a revert (e.g. not the owner) fails before sending
+      writeContract → waitForTransactionReceipt
+      receipt.status must be 'success', otherwise throw
   → NFT.findOneAndUpdate({ metadataURL: metadataURI }, { minted: true })
   → 201 { receipt }
 ```

@@ -3,8 +3,8 @@
 The project's memory: what works, what does not, and why decisions were made.
 Update this file in the same commit as the change it describes.
 
-Snapshot date: **2026-10-26** · Node 22.23 · MongoDB 7.0.14 · Ganache 7.9.2 ·
-Hardhat 3.21 · OpenZeppelin 5.0.2
+Snapshot date: **2026-12-22** · Node 22.23 · MongoDB 7.0.14 · Express 5.3 ·
+Mongoose 9.13 · viem 2.58 · Hardhat 3.25 · OpenZeppelin 5.6.1 · solc 0.8.28
 
 ## Phases
 
@@ -16,12 +16,13 @@ Hardhat 3.21 · OpenZeppelin 5.0.2
 | 3 | NFT asset upload → metadata, gallery, on-chain mint (`RimbaNFT`) | ✅ done |
 | 4 | IPFS/Pinata as optional storage, Hardhat project, 18 API + 5 contract tests, CI | ✅ done |
 | 5 | 3-tier RBAC (`SuperAdmin` / `Subscriber` / `Client`) + user-status endpoint | ✅ done |
+| 5.1 | Stack upgrade: Express 5, Mongoose 9, multer 2, bcrypt 6, viem, Hardhat node, OpenZeppelin 5.6.1 / solc 0.8.28, tracked lockfile | ✅ done |
 | 6 | Marketplace: list/bid/buy/transfer (contract + API + UI) | 📋 planned |
 
 ## What works today (verifiable)
 
 ```bash
-npm test            # 24 API tests (Jest + Supertest, needs mongod)
+npm test            # 30 API tests (Jest + Supertest, needs mongod)
 npm run test:contracts   # 5 contract tests (in-memory Hardhat network)
 ```
 
@@ -33,6 +34,9 @@ TOKEN=$(curl -s -X POST localhost:3000/login -H 'Content-Type: application/json'
 curl -s -H "Authorization: Bearer $TOKEN" localhost:3000/api/wallet/balance
 ```
 
+Register, login, upload, mint, edit and user administration were last checked end
+to end in Chrome on 2026-12-22.
+
 ## Known gaps / backlog
 
 | # | Gap | Impact | Sketch of a fix |
@@ -40,7 +44,7 @@ curl -s -H "Authorization: Bearer $TOKEN" localhost:3000/api/wallet/balance
 | 1 | No bid/buy/transfer | The store can mint but not trade | Contract: listings + escrow; API: `/nfts/:id/bid`, `/buy`, `/transfer` |
 | 2 | `NFT` has no `uploadedBy` | Cannot scope edits/mint to the owner; "my NFTs" impossible | Add `uploadedBy: ObjectId ref User`, backfill, scope routes |
 | 3 | Mint is custodial (single `PRIVATE_KEY`) | Server pays gas; users cannot act on-chain themselves | Per-user signing or meta-transactions |
-| 4 | Chain restarts leave `minted: true` stale | Gallery shows tokens that no longer exist | Reconciliation job or `POST /admin/resync` reading `ownerOf` |
+| 4 | Chain restarts leave `minted: true` stale, and minting before a redeploy still answers `201` | Gallery shows tokens that do not exist | Reconciliation job or `POST /admin/resync` reading `ownerOf` |
 | 5 | No pagination on list endpoints | Fine now, breaks at scale | `?page&limit` with defaults |
 | 6 | Role change needs re-login (1 h TTL) | Deactivated user keeps access up to 1 h | Shorter TTL or per-request user lookup |
 | 7 | No audit log for user/admin actions | Cannot reconstruct who did what | `AuditLog` collection written by middleware |
@@ -51,6 +55,35 @@ curl -s -H "Authorization: Bearer $TOKEN" localhost:3000/api/wallet/balance
 
 Newest first. One entry per decision that a future maintainer could otherwise
 re-litigate.
+
+**2026-12-22 — viem replaces web3 in `ethereum.js`.**
+The planned marketplace (Phase 6) is to use seaport-js, which uses viem, so the
+backend standardizes on one chain library. `mintNFT` now simulates the call before
+sending it and rejects a receipt whose status is not `success`. `RPC_URL` replaces
+`GANACHE_RPC_URL`; the old name stays as a fallback so existing `.env` files keep
+working.
+
+**2026-12-22 — Hardhat node replaces Ganache and Truffle.**
+Hardhat already compiled and tested the contract, so it now also runs the local
+chain: one tool instead of three. `npx hardhat node` keeps port 8545, `chainId`
+1337 and the same test key (1000 ETH), so an existing `.env` keeps
+working. State is in memory: redeploy after every restart.
+
+**2026-12-22 — OpenZeppelin 5.6.1 with solc 0.8.28 / EVM `cancun`.**
+Supersedes the 2026-10-26 pin to `5.0.2`. That pin kept the bytecode
+target unchanged; the compiler is now bumped instead, which 5.6.x requires. The
+contract is only configured for local chains, so no live deployment is affected.
+The version is still pinned exactly; move it together with the compiler settings.
+
+**2026-12-22 — `npm test` passes `--experimental-vm-modules`; lockfile tracked.**
+The MongoDB 7 driver (via Mongoose 9) uses dynamic `import()`, which Jest only
+allows with that flag, so plain `npx jest` hangs on database tests.
+`package-lock.json` is now committed so installs are reproducible. Tests: 30 API
+passing (was 24), 5 contract.
+
+**2026-12-22 — `checkBalance.js` and `testTransfer.js` removed; their key is leaked.**
+Both scripts embedded a private key. Deleting them does not remove it from git
+history, so treat that key as compromised: never fund or reuse its account.
 
 **2026-10-26 — Phase 5 implemented: 3-tier RBAC + `GET /api/users/status`.**
 `Admin` was migrated to `SuperAdmin` (only `admin`) or `Subscriber`

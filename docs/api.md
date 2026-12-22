@@ -19,7 +19,7 @@ annotations on the route files).
 | Validation errors | `400 {"error":"Invalid input","details":["..."]}` |
 | Auth errors | `401 {"error":"No token provided"}` · `401` wrong credentials or deactivated account · `403 {"error":"Invalid token"}` · `403 {"error":"Forbidden: insufficient permissions"}` |
 | Rate limit | 20 requests / 15 min per IP on `/login` and `/register` → `429`; disabled when `NODE_ENV=test` |
-| BigInt | Web3 v4 returns BigInt; the app serializes it as a string |
+| BigInt | viem returns BigInt (e.g. `receipt.gasUsed`); the app serializes it as a string |
 
 `401` vs `403` is a real distinction here: a **missing** token is `401`, an
 **invalid/expired** token is `403` (`middleware/authenticateToken.js`).
@@ -105,7 +105,8 @@ contains `image` and `metadataURL` as absolute URLs built from `PROJECT_URL`.
 ```
 
 `201 {"message":"NFT minted successfully","receipt":{...}}` · `400` empty URI ·
-`500` contract missing / no funds / revert. The server signs with
+`500` contract not compiled or `CONTRACT_ADDRESS` unset / no funds / revert.
+`receipt` is the viem transaction receipt (`status: "success"`). The server signs with
 `PRIVATE_KEY` (contract owner) and pays gas; the token goes to the caller's
 `ethAddress`. `metadataURI` should equal the `metadataURL` of an existing record
 so that record is flagged `minted: true`.
