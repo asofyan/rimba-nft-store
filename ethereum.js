@@ -32,23 +32,32 @@ function getAccount() {
   return privateKeyToAccount(key.startsWith('0x') ? key : `0x${key}`);
 }
 
-function assertAddress(address) {
-  if (!isAddress(address)) throw new Error(`Invalid Ethereum address: ${address}`);
+// Alamat yang seluruhnya huruf besar tidak membawa checksum dan sah, tapi ditolak viem.
+// Return null jika alamat tidak valid.
+function normalizeAddress(address) {
+  const value = /^0x[0-9A-F]{40}$/.test(address) ? address.toLowerCase() : address;
+  return isAddress(value) ? value : null;
+}
+
+function requireAddress(address) {
+  const normalized = normalizeAddress(address);
+  if (!normalized) throw new Error(`Invalid Ethereum address: ${address}`);
+  return normalized;
 }
 
 async function getBalance(address) {
-  assertAddress(address);
-  return formatEther(await publicClient.getBalance({ address }));
+  return formatEther(await publicClient.getBalance({ address: requireAddress(address) }));
 }
 
 // Return null jika kontrak belum dideploy / address tidak valid.
 async function getNftCount(address) {
-  if (!isAddress(address)) return null;
+  const owner = normalizeAddress(address);
+  if (!owner) return null;
   try {
     const count = await publicClient.readContract({
       ...getContract(),
       functionName: 'balanceOf',
-      args: [address],
+      args: [owner],
     });
     return Number(count);
   } catch {
@@ -58,12 +67,17 @@ async function getNftCount(address) {
 
 async function mintNFT(toAddress, metadataURI) {
   try {
-    assertAddress(toAddress);
+    const recipient = requireAddress(toAddress);
     const account = getAccount();
+    const contract = getContract();
+    // Tanpa ini, transaksi ke alamat kosong (chain baru di-restart) tetap "sukses".
+    if (!(await publicClient.getCode({ address: contract.address }))) {
+      throw new Error(`No contract deployed at ${contract.address} — run the deploy script.`);
+    }
     const { request } = await publicClient.simulateContract({
-      ...getContract(),
+      ...contract,
       functionName: 'mint',
-      args: [toAddress, metadataURI],
+      args: [recipient, metadataURI],
       account,
     });
     const wallet = createWalletClient({ account, transport });

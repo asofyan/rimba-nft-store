@@ -22,7 +22,7 @@ Mongoose 9.13 · viem 2.58 · Hardhat 3.25 · OpenZeppelin 5.6.1 · solc 0.8.28
 ## What works today (verifiable)
 
 ```bash
-npm test            # 30 API tests (Jest + Supertest, needs mongod)
+npm test            # 32 API tests (Jest + Supertest, needs mongod)
 npm run test:contracts   # 5 contract tests (in-memory Hardhat network)
 ```
 
@@ -78,7 +78,7 @@ The version is still pinned exactly; move it together with the compiler settings
 **2026-12-22 — `npm test` passes `--experimental-vm-modules`; lockfile tracked.**
 The MongoDB 7 driver (via Mongoose 9) uses dynamic `import()`, which Jest only
 allows with that flag, so plain `npx jest` hangs on database tests.
-`package-lock.json` is now committed so installs are reproducible. Tests: 30 API
+`package-lock.json` is now committed so installs are reproducible. Tests: 32 API
 passing (was 24), 5 contract.
 
 **2026-12-22 — `checkBalance.js` and `testTransfer.js` removed; their key is leaked.**

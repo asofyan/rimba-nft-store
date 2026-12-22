@@ -300,7 +300,7 @@ Use `npm test`, not plain `npx jest`: the MongoDB 7 driver loads modules with a
 dynamic `import()`, which Jest only allows with `--experimental-vm-modules`. The
 npm script passes that flag; without it the database tests hang.
 
-Current status: 30 API tests passing, 5 contract tests passing.
+Current status: 32 API tests passing, 5 contract tests passing.
 
 The API suite connects to `mongodb://localhost:27017/rimba-nft-store-test` and
 clears the User/NFT collections between tests; it never touches your dev data.
@@ -314,7 +314,7 @@ clears the User/NFT collections between tests; it never touches your dev data.
 | `403 Invalid token` on every request | `JWT_SECRET` changed since the token was issued → log in again |
 | Mint fails: `Contract build not found` | run `npx hardhat compile` in `eth-nft/` |
 | Mint fails: `CONTRACT_ADDRESS is not set` | deploy step skipped → run the deploy script |
-| Mint returns `201` but no token exists (NFT count stays 0) | Hardhat node restarted (chain state wiped): a transaction to an address without code succeeds → redeploy the contract |
+| Mint fails: `No contract deployed at 0x…` | Hardhat node restarted (chain state wiped) → redeploy the contract |
 | Mint fails: `Invalid Ethereum address` | the user's `ethAddress` is not valid → fix it with `PUT /api/users` |
 | Mint fails: `OwnableUnauthorizedAccount` | `PRIVATE_KEY` is not the contract owner → deploy with, and use, the same key |
 | Mint or deploy fails: not enough funds | the `PRIVATE_KEY` account is not funded → use the key from `.env.example`, or add yours to `networks.node.accounts` in `eth-nft/hardhat.config.js` and restart the node |
