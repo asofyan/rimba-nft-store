@@ -13,8 +13,11 @@ const userRoutes = require('./routes/userRoutes');
 const nftRoutes = require('./routes/nftRoutes');
 const walletRoutes = require('./routes/walletRoutes');
 const errorHandler = require('./middleware/errorHandler');
+const { createLimiter } = require('./middleware/rateLimit');
+const { trustProxyHops } = require('./config/trustProxy');
 
 const app = express();
+app.set('trust proxy', trustProxyHops());
 
 // Pastikan direktori uploads & metadata ada
 for (const dir of ['uploads', 'metadata']) {
@@ -27,24 +30,12 @@ app.use(express.json());
 app.set('json replacer', (key, value) => (typeof value === 'bigint' ? value.toString() : value));
 app.use(cors({ origin: process.env.CORS_ORIGIN || '*' }));
 
-// Rate limit authentication endpoints (brute-force protection)
-// Dinonaktifkan saat test agar tidak saling mengganggu antar test suite
-if (process.env.NODE_ENV !== 'test') {
-  const rateLimit = require('express-rate-limit');
-  const limiter = (limit) =>
-    rateLimit({
-      windowMs: 15 * 60 * 1000, // 15 minutes
-      limit,
-      standardHeaders: true,
-      legacyHeaders: false,
-      message: { error: 'Too many attempts, please try again later' },
-    });
-  const passwordLimiter = limiter(20);
-  app.use('/login', passwordLimiter);
-  app.use('/register', passwordLimiter);
-  app.use('/api/auth', limiter(60)); // satu login wallet = dua request
-  app.use('/api/orders', limiter(300)); // validasi order membaca RPC
-}
+// Batas request per IP: brute force password, dan route yang membaca RPC
+const passwordLimiter = createLimiter(20);
+app.use('/login', passwordLimiter);
+app.use('/register', passwordLimiter);
+app.use('/api/auth', createLimiter(60)); // satu login wallet = dua request
+app.use('/api/orders', createLimiter(300)); // validasi order membaca RPC
 
 // Swagger configuration
 const swaggerConfig = require('./swaggerConfig');

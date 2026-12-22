@@ -3,6 +3,7 @@ const bcrypt = require('bcrypt');
 const { body, validationResult } = require('express-validator');
 const { authenticateToken, requireRole } = require('../middleware/authenticateToken');
 const User = require('../models/User');
+const { createLimiter } = require('../middleware/rateLimit');
 const ethereum = require('../ethereum');
 
 const router = express.Router();
@@ -126,6 +127,9 @@ router.get('/users/status', authenticateToken, requireRole('SuperAdmin'), async 
  *                 type: string
  *               password:
  *                 type: string
+ *               currentPassword:
+ *                 type: string
+ *                 description: Required when password is sent.
  *               ethAddress:
  *                 type: string
  *     responses:
@@ -135,23 +139,40 @@ router.get('/users/status', authenticateToken, requireRole('SuperAdmin'), async 
  *         description: Invalid input
  *       401:
  *         description: Unauthorized
+ *       403:
+ *         description: Wrong currentPassword, or a wallet-only account, which cannot add a password
+ *       429:
+ *         description: Too many password changes (20 per user per 15 minutes)
  *       500:
  *         description: Server error
  */
 router.put(
   '/users',
   authenticateToken,
+  createLimiter(20, { byUser: true, skip: (req) => req.body?.password === undefined }),
   body('username').optional().trim().isLength({ min: 3 }).withMessage('Username must be at least 3 characters long'),
   body('password').optional().isLength({ min: 6 }).withMessage('Password must be at least 6 characters long'),
+  body('currentPassword').optional().isString().withMessage('Invalid current password'),
   body('ethAddress').optional().isEthereumAddress().withMessage('Invalid Ethereum address'),
   validate,
   async (req, res) => {
   try {
-    const { username, password, ethAddress } = req.body ?? {};
+    const { username, password, currentPassword, ethAddress } = req.body ?? {};
 
     const user = await User.findById(req.user.id);
     if (!user) {
       return res.status(404).json({ error: 'User not found' });
+    }
+
+    if (password) {
+      // Token saja tidak cukup: token curian tidak boleh berubah menjadi akses permanen.
+      if (!user.password) {
+        return res.status(403).json({ error: 'This account signs in with a wallet; a password cannot be added' });
+      }
+      if (!currentPassword) return res.status(400).json({ error: 'currentPassword is required to change the password' });
+      if (!(await user.validatePassword(currentPassword))) {
+        return res.status(403).json({ error: 'Current password is incorrect' });
+      }
     }
 
     if (username) user.username = username;

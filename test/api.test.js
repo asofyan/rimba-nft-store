@@ -6,6 +6,7 @@ const mongoose = require('mongoose');
 const app = require('../app');
 const User = require('../models/User');
 const NFT = require('../models/NFT');
+const { issueToken } = require('../services/session');
 const { TEST_MONGO_URI } = require('./helpers/db');
 
 const ADMIN = { username: 'test-admin', password: 'adminpass123', ethAddress: '0x48320dcDDf05474BDEF8bDA9Cb848a1333d94a98', role: 'SuperAdmin' };
@@ -200,11 +201,35 @@ describe('PUT /api/users (profil sendiri)', () => {
     const res = await request(app)
       .put('/api/users')
       .set('Authorization', `Bearer ${token}`)
-      .send({ password: 'newpass456' });
+      .send({ password: 'newpass456', currentPassword: CLIENT.password });
     expect(res.status).toBe(200);
 
     const login = await request(app).post('/login').send({ username: CLIENT.username, password: 'newpass456' });
     expect(login.status).toBe(200);
+  });
+
+  it('password tidak berubah tanpa password lama yang benar', async () => {
+    const token = await registerAndLogin(CLIENT);
+    const put = (body) => request(app).put('/api/users').set('Authorization', `Bearer ${token}`).send(body);
+    const change = { username: 'renamed', password: 'newpass456' };
+    expect((await put(change)).status).toBe(400);
+    expect((await put({ ...change, currentPassword: { $ne: null } })).status).toBe(400);
+    expect((await put({ ...change, currentPassword: 'salah123' })).status).toBe(403);
+
+    const login = await request(app).post('/login').send({ username: CLIENT.username, password: CLIENT.password });
+    expect(login.status).toBe(200);
+    expect((await put({ username: 'renamed' })).status).toBe(200); // selain password tidak perlu
+  });
+
+  it('akun wallet tanpa password: 403, token saja tidak cukup untuk memasang password', async () => {
+    const wallet = '0xFFcf8FDEE72ac11b5c542428B35EEF5769C409f0';
+    const user = await User.create({ username: 'wallet-only', ethAddress: wallet, walletAddress: wallet });
+    const res = await request(app)
+      .put('/api/users')
+      .set('Authorization', `Bearer ${issueToken(user)}`)
+      .send({ username: 'stolen', password: 'attacker1', currentPassword: 'x' });
+    expect(res.status).toBe(403);
+    expect(await User.findById(user._id)).toMatchObject({ username: 'wallet-only', password: undefined });
   });
 
   it('400 password terlalu pendek', async () => {

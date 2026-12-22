@@ -1,8 +1,8 @@
 const express = require('express');
 const { body, param, matchedData, validationResult } = require('express-validator');
 const { authenticateToken, requireRole } = require('../middleware/authenticateToken');
-const { upload } = require('../middleware/upload');
-const fs = require('fs');
+const { createLimiter } = require('../middleware/rateLimit');
+const { upload, isImageContent, saveImage, removeImage } = require('../middleware/upload');
 const { isDeepStrictEqual } = require('util');
 const dotenv = require('dotenv');
 const ipfs = require('../services/ipfs');
@@ -15,6 +15,16 @@ const NFT = require('../models/NFT');
 dotenv.config();
 
 const router = express.Router();
+
+const MAX_NAME = 100;
+const MAX_DESCRIPTION = 2000;
+const textRules = (field, label, max) =>
+  body(field)
+    .isString().withMessage(`${label} is required`).bail()
+    .trim().notEmpty().withMessage(`${label} is required`)
+    .isLength({ max }).withMessage(`${label} must be at most ${max} characters`);
+const nameRules = () => textRules('name', 'Name', MAX_NAME);
+const descriptionRules = () => textRules('description', 'Description', MAX_DESCRIPTION);
 
 // Middleware kecil untuk memeriksa hasil validasi express-validator
 const validate = (req, res, next) => {
@@ -45,14 +55,18 @@ const canManage = (user, nft) =>
  *         multipart/form-data:
  *           schema:
  *             type: object
+ *             required: [name, description, image]
  *             properties:
  *               name:
  *                 type: string
+ *                 maxLength: 100
  *               description:
  *                 type: string
+ *                 maxLength: 2000
  *               image:
  *                 type: string
  *                 format: binary
+ *                 description: JPEG, PNG or WebP up to 5 MB; the content must match the declared type.
  *               attributes:
  *                 type: string
  *                 description: 'JSON list of { trait_type, value }; value is a string or number.'
@@ -65,6 +79,8 @@ const canManage = (user, nft) =>
  *         description: Invalid input.
  *       401:
  *         description: Unauthorized, if the user is not authenticated.
+ *       429:
+ *         description: Too many uploads (30 per user per 15 minutes).
  *       500:
  *         description: Server error.
  */
@@ -72,16 +88,21 @@ router.post(
   '/nfts',
   authenticateToken,
   requireRole('SuperAdmin', 'Subscriber'),
+  createLimiter(30, { byUser: true }), // tiap upload memakai disk dan kuota Pinata
   upload.single('image'),
-  body('name').trim().notEmpty().withMessage('Name is required'),
-  body('description').trim().notEmpty().withMessage('Description is required'),
+  nameRules(),
+  descriptionRules(),
   validate,
   async (req, res, next) => {
+    let filename;
     try {
       const { name, description, attributes, bidPrice } = req.body;
 
       if (!req.file) {
         return res.status(400).json({ error: 'Image file is required' });
+      }
+      if (!isImageContent(req.file)) {
+        return res.status(400).json({ error: 'File content does not match its image type' });
       }
 
       let parsedAttributes;
@@ -93,9 +114,9 @@ router.post(
 
       // Upload image & metadata ke IPFS jika Pinata dikonfigurasi (PINATA_JWT),
       // fallback: simpan di disk lokal (uploads/ & metadata/).
-      const imageBuffer = await fs.promises.readFile(req.file.path);
-      const pinnedImage = await ipfs.pinFile(imageBuffer, req.file.filename);
-      const imageUrl = pinnedImage ? pinnedImage.url : `${process.env.PROJECT_URL}/${req.file.path}`;
+      filename = await saveImage(req.file);
+      const pinnedImage = await ipfs.pinFile(req.file.buffer, filename);
+      const imageUrl = pinnedImage ? pinnedImage.url : `${process.env.PROJECT_URL}/uploads/${filename}`;
 
       const metadata = { name, description, image: imageUrl, attributes: parsedAttributes };
       const nft = await NFT.create({
@@ -107,6 +128,7 @@ router.post(
 
       res.status(201).json({ message: 'NFT asset added successfully', nftRecord: nft.toPublic() });
     } catch (error) {
+      if (filename) await removeImage(filename);
       next(error);
     }
   }
@@ -359,8 +381,8 @@ router.put(
   authenticateToken,
   requireRole('SuperAdmin', 'Subscriber'),
   param('id').isMongoId().withMessage('Invalid NFT ID'),
-  body('name').optional().isString().trim().notEmpty().withMessage('Name is required'),
-  body('description').optional().isString().trim().notEmpty().withMessage('Description is required'),
+  nameRules().optional(),
+  descriptionRules().optional(),
   validate,
   async (req, res, next) => {
     try {

@@ -24,3 +24,23 @@ it('/api/orders dibatasi 300 request', async () => {
 it('route lain tidak ikut terbatas', async () => {
   expect((await request(app).get('/api/nfts/bukan-id')).status).toBe(400);
 });
+
+describe('batas per user', () => {
+  const mongoose = require('mongoose');
+  const { issueToken } = require('../services/session');
+  const newUser = () => `Bearer ${issueToken({ _id: new mongoose.Types.ObjectId(), role: 'Subscriber' })}`;
+
+  it('upload dibatasi 30 request per user, bukan per IP', async () => {
+    const upload = (auth) => request(app).post('/api/nfts').set('Authorization', auth).field('name', '');
+    const alice = newUser();
+    expect((await hitUntilLimited(() => upload(alice), 30)).status).toBe(429);
+    expect((await upload(newUser())).status).toBe(400);
+  });
+
+  it('ganti password dibatasi 20 percobaan per user; ubah profil lain tidak', async () => {
+    const put = (auth, body) => request(app).put('/api/users').set('Authorization', auth).send(body);
+    const alice = newUser();
+    expect((await hitUntilLimited(() => put(alice, { password: 'x' }), 20)).status).toBe(429);
+    expect((await put(alice, { username: 'x' })).status).toBe(400);
+  });
+});
