@@ -1,7 +1,20 @@
 require('dotenv').config();
 const fs = require('fs');
 const path = require('path');
-const { createPublicClient, createWalletClient, formatEther, http, isAddress } = require('viem');
+const {
+  createPublicClient,
+  createWalletClient,
+  encodeFunctionData,
+  erc721Abi,
+  formatEther,
+  getAddress,
+  http,
+  isAddress,
+  isAddressEqual,
+  keccak256,
+  parseEventLogs,
+  zeroAddress,
+} = require('viem');
 const { privateKeyToAccount } = require('viem/accounts');
 
 // Nama GANACHE_RPC_URL lama tetap didukung agar .env yang ada tidak rusak.
@@ -65,30 +78,62 @@ async function getNftCount(address) {
   }
 }
 
-async function mintNFT(toAddress, metadataURI) {
+// Data token diambil dari event Transfer 0x0 -> pemilik, bukan ditebak dari nextTokenId.
+function parseMint(receipt, contractAddress) {
+  const log = parseEventLogs({ abi: erc721Abi, eventName: 'Transfer', logs: receipt.logs }).find(
+    (l) => isAddressEqual(l.address, contractAddress) && l.args.from === zeroAddress
+  );
+  if (!log) throw new Error(`No mint Transfer event in transaction ${receipt.transactionHash}`);
+  return {
+    tokenId: log.args.tokenId.toString(),
+    contractAddress: getAddress(contractAddress),
+    owner: getAddress(log.args.to),
+  };
+}
+
+// Semua mint memakai satu akun. Kirim bergantian supaya nonce tidak bentrok.
+let lastSend = Promise.resolve();
+function sendInOrder(send) {
+  const result = lastSend.then(send);
+  lastSend = result.catch(() => {});
+  return result;
+}
+
+// onHash(hash) dipanggil setelah transaksi ditandatangani dan SEBELUM dikirim. Jadi bila
+// fungsi ini gagal tanpa pernah memanggil onHash, transaksi pasti belum terkirim.
+async function mintNFT(toAddress, metadataURI, onHash) {
   try {
     const recipient = requireAddress(toAddress);
     const account = getAccount();
-    const contract = getContract();
+    const { address, abi } = getContract();
     // Tanpa ini, transaksi ke alamat kosong (chain baru di-restart) tetap "sukses".
-    if (!(await publicClient.getCode({ address: contract.address }))) {
-      throw new Error(`No contract deployed at ${contract.address} — run the deploy script.`);
+    if (!(await publicClient.getCode({ address }))) {
+      throw new Error(`No contract deployed at ${address} — run the deploy script.`);
     }
-    const { request } = await publicClient.simulateContract({
-      ...contract,
-      functionName: 'mint',
-      args: [recipient, metadataURI],
-      account,
-    });
     const wallet = createWalletClient({ account, transport });
-    const hash = await wallet.writeContract({ ...request, chain: null });
+    const call = { address, abi, functionName: 'mint', args: [recipient, metadataURI] };
+
+    const hash = await sendInOrder(async () => {
+      await publicClient.simulateContract({ ...call, account });
+      const tx = await wallet.prepareTransactionRequest({
+        to: address,
+        data: encodeFunctionData(call),
+        chain: null,
+      });
+      const serializedTransaction = await wallet.signTransaction({ ...tx, chain: null });
+      const signedHash = keccak256(serializedTransaction);
+      await onHash(signedHash);
+      await publicClient.sendRawTransaction({ serializedTransaction });
+      return signedHash;
+    });
+
     const receipt = await publicClient.waitForTransactionReceipt({ hash });
     if (receipt.status !== 'success') throw new Error(`Mint transaction reverted: ${hash}`);
-    return receipt;
+    return { receipt, ...parseMint(receipt, address) };
   } catch (error) {
     console.error('Minting NFT failed:', error);
     throw error;
   }
 }
 
-module.exports = { getBalance, getNftCount, mintNFT };
+module.exports = { getBalance, getNftCount, mintNFT, parseMint };

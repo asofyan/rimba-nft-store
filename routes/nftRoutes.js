@@ -26,6 +26,13 @@ const validate = (req, res, next) => {
 // ObjectId dimulai dengan waktu pembuatan, jadi urutan _id = urutan upload.
 const SORTS = { newest: { _id: -1 }, oldest: { _id: 1 } };
 
+// Filter untuk record yang metadatanya masih boleh berubah dan belum di-mint.
+const NOT_MINTED = { minted: { $ne: true }, mintingAt: null };
+
+// Uploader atau SuperAdmin. NFT lama tanpa uploadedBy hanya bisa diurus SuperAdmin.
+const canManage = (user, nft) =>
+  user.role === 'SuperAdmin' || (nft.uploadedBy != null && String(nft.uploadedBy) === String(user.id));
+
 /**
  * @swagger
  * /api/nfts:
@@ -110,55 +117,91 @@ router.post(
 
 /**
  * @swagger
- * /api/nfts/mint:
+ * /api/nfts/{id}/mint:
  *   post:
- *     summary: Mint a new NFT
- *     description: Mint a new NFT to a specified address using the metadata URL.
+ *     summary: Mint an NFT once (uploader or SuperAdmin)
+ *     description: The token goes to the uploader's Ethereum address.
  *     tags:
  *       - NFTs
  *     security:
  *       - bearerAuth: []
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             properties:
- *               metadataURI:
- *                 type: string
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: string
  *     responses:
  *       201:
- *         description: NFT minted successfully.
+ *         description: NFT minted; body has message, nftRecord and receipt.
  *       400:
- *         description: Invalid input.
+ *         description: Invalid NFT ID.
  *       401:
- *         description: Unauthorized, if the user is not authenticated.
+ *         description: No token provided.
+ *       403:
+ *         description: Not the uploader.
+ *       404:
+ *         description: NFT not found.
+ *       409:
+ *         description: Already minted, mint in progress, or uploader account missing.
  *       500:
  *         description: Server error.
  */
 router.post(
-  '/nfts/mint',
+  '/nfts/:id/mint',
   authenticateToken,
   requireRole('SuperAdmin', 'Subscriber'),
-  body('metadataURI').trim().notEmpty().withMessage('metadataURI is required'),
+  param('id').isMongoId().withMessage('Invalid NFT ID'),
   validate,
   async (req, res, next) => {
     try {
-      const { metadataURI } = req.body;
-
-      // Retrieve the authenticated user's Ethereum address
-      const user = await User.findById(req.user.id);
-      if (!user) {
-        return res.status(401).json({ error: 'User not found' });
+      const { id } = req.params;
+      const nft = await NFT.findById(id);
+      if (!nft) return res.status(404).json({ error: 'NFT not found' });
+      if (!canManage(req.user, nft)) {
+        return res.status(403).json({ error: 'Only the uploader can mint this NFT' });
       }
 
-      const receipt = await ethereum.mintNFT(user.ethAddress, metadataURI);
+      // Token selalu milik uploader, juga saat SuperAdmin yang menekan Mint.
+      const recipient = await User.findById(nft.uploadedBy ?? req.user.id);
+      if (!recipient) return res.status(409).json({ error: 'Uploader account not found' });
 
-      // Update the NFT record as minted
-      await NFT.findOneAndUpdate({ metadataURL: metadataURI }, { minted: true });
+      // Klaim atomik: dari beberapa request bersamaan hanya satu yang lolos.
+      const claimed = await NFT.findOneAndUpdate(
+        { _id: id, ...NOT_MINTED },
+        { $set: { mintingAt: new Date() }, $unset: { mintTxHash: 1 } },
+        { returnDocument: 'after' }
+      );
+      if (!claimed) {
+        return res.status(409).json({ error: 'NFT is already minted or being minted' });
+      }
 
-      res.status(201).json({ message: 'NFT minted successfully', receipt });
+      let mint;
+      try {
+        mint = await ethereum.mintNFT(recipient.ethAddress, claimed.metadataURL, (hash) =>
+          NFT.updateOne({ _id: id }, { mintTxHash: hash })
+        );
+      } catch (error) {
+        // Klaim hanya dilepas bila transaksi pasti belum dikirim (belum ada hash).
+        // Selain itu statusnya belum jelas; scripts/migrateNfts.js yang memutuskan.
+        await NFT.updateOne({ _id: id, mintTxHash: null }, { $unset: { mintingAt: 1 } });
+        throw error;
+      }
+
+      const { receipt, tokenId, contractAddress, owner } = mint;
+      // Chain tidak pernah memberi ID yang sama dua kali. Record lain dengan token
+      // ini pasti sisa chain sebelum reset.
+      await NFT.updateMany({ _id: { $ne: id }, contractAddress, tokenId }, NFT.CLEAR_MINT);
+      const saved = await NFT.findByIdAndUpdate(
+        id,
+        {
+          $set: { minted: true, tokenId, contractAddress, owner, mintTxHash: receipt.transactionHash },
+          $unset: { mintingAt: 1 },
+        },
+        { returnDocument: 'after' }
+      );
+
+      res.status(201).json({ message: 'NFT minted successfully', nftRecord: saved.toPublic(), receipt });
     } catch (error) {
       next(error);
     }

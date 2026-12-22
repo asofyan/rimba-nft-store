@@ -1,4 +1,5 @@
 const ethereum = require('../ethereum');
+const { encodeEventTopics, erc721Abi, zeroAddress } = require('viem');
 
 it('menolak alamat tidak valid sebelum menghubungi chain', async () => {
   await expect(ethereum.getBalance('bukan-address')).rejects.toThrow('Invalid Ethereum address');
@@ -50,5 +51,35 @@ describe('dengan RPC tiruan', () => {
     } finally {
       process.env = saved;
     }
+  });
+});
+
+describe('parseMint', () => {
+  const CONTRACT = '0xe78A0F7E598Cc8b0Bb87894B0F60dD2a88d6a8Ab';
+  const OWNER = '0x90F8bf6A479f320ead074411a4B0e7944Ea8c9C1';
+  const BIG_ID = 2n ** 200n;
+  const transfer = (from, address = CONTRACT) => ({
+    address: address.toLowerCase(),
+    data: '0x',
+    topics: encodeEventTopics({
+      abi: erc721Abi,
+      eventName: 'Transfer',
+      args: { from, to: OWNER, tokenId: BIG_ID },
+    }),
+  });
+  const receipt = (...logs) => ({ transactionHash: '0xabc', logs });
+
+  it('membaca token dari event Transfer milik kontrak', () => {
+    const logs = [transfer(zeroAddress, OWNER), transfer(zeroAddress)];
+    expect(ethereum.parseMint(receipt(...logs), CONTRACT)).toEqual({
+      tokenId: BIG_ID.toString(),
+      contractAddress: CONTRACT,
+      owner: OWNER,
+    });
+  });
+
+  it('gagal bila tidak ada event mint', () => {
+    expect(() => ethereum.parseMint(receipt(), CONTRACT)).toThrow('No mint Transfer event');
+    expect(() => ethereum.parseMint(receipt(transfer(OWNER)), CONTRACT)).toThrow('No mint Transfer event');
   });
 });
