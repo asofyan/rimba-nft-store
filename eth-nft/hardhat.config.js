@@ -5,8 +5,9 @@ import hardhatToolboxMochaEthers from '@nomicfoundation/hardhat-toolbox-mocha-et
 const config = {
   plugins: [hardhatEthers, hardhatToolboxMochaEthers],
   solidity: {
-    version: '0.8.20',
+    version: '0.8.28',
     settings: {
+      evmVersion: 'cancun',
       optimizer: { enabled: true, runs: 200 },
     },
   },
