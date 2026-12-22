@@ -3,9 +3,11 @@ require('dotenv').config();
 
 const app = require('./app');
 const { assertStorageConfig } = require('./services/ipfs');
+const { assertChainConfig } = require('./config/chain');
 
 try {
   assertStorageConfig();
+  assertChainConfig();
 } catch (err) {
   console.error('Configuration error:', err.message);
   process.exit(1);
@@ -19,6 +21,7 @@ mongoose
   .connect(MONGO_URI)
   .then(() => {
     console.log(`Connected to MongoDB (${MONGO_URI})`);
+    require('./services/indexer').start();
   })
   .catch((err) => {
     console.error('Error connecting to MongoDB:', err.message);

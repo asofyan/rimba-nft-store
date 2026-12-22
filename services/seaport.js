@@ -53,12 +53,17 @@ const read = (address, abi, functionName, args) =>
 const isRevert = (err) =>
   err instanceof BaseError && Boolean(err.walk((e) => e instanceof ContractFunctionRevertedError));
 
+// viem juga membungkus error internal node (-32603) sebagai revert, jadi cocokkan nama error kontraknya.
+const isMissingToken = (err) =>
+  err instanceof BaseError &&
+  err.walk((e) => e instanceof ContractFunctionRevertedError)?.data?.errorName === 'ERC721NonexistentToken';
+
 // null = token tidak ada. Error RPC tetap dilempar agar tidak disangka token hilang.
 async function readOwner(tokenId) {
   try {
     return await read(config.collection, collectionAbi, 'ownerOf', [BigInt(tokenId)]);
   } catch (err) {
-    if (isRevert(err)) return null;
+    if (isMissingToken(err)) return null;
     throw err;
   }
 }
