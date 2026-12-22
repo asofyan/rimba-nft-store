@@ -57,10 +57,13 @@ async function paginate(model, filter, sort, { page, limit }, serialize) {
  *                 collection: { type: string }
  *                 weth: { type: string }
  *                 feeBps: { type: integer }
+ *                 feeRecipient: { type: string, nullable: true, description: Null when feeBps is 0 }
  */
 router.get('/config', (req, res) => {
-  const { chainId, publicRpcUrl, seaport, collection, weth, feeBps } = config;
-  res.json({ chainId, rpcUrl: publicRpcUrl, seaport, collection, weth, feeBps });
+  const { chainId, publicRpcUrl, seaport, collection, weth, feeBps, feeRecipient } = config;
+  res.json({
+    chainId, rpcUrl: publicRpcUrl, seaport, collection, weth, feeBps, feeRecipient: feeBps > 0 ? feeRecipient : null,
+  });
 });
 
 const serializeActivities = (rows) => rows.map((a) => ({

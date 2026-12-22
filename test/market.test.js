@@ -55,7 +55,18 @@ it('GET /api/config', async () => {
     collection: COLLECTION,
     weth: process.env.WETH_ADDRESS,
     feeBps: 250,
+    feeRecipient: process.env.MARKETPLACE_FEE_RECIPIENT,
   });
+});
+
+it('GET /api/config: feeRecipient null bila fee 0', async () => {
+  const { config } = require('../config/chain');
+  config.feeBps = 0;
+  try {
+    expect((await get('/api/config')).body).toMatchObject({ feeBps: 0, feeRecipient: null });
+  } finally {
+    config.feeBps = 250;
+  }
 });
 
 describe('GET /api/collections/:address', () => {
