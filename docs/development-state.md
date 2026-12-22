@@ -17,13 +17,14 @@ Mongoose 9.13 · viem 2.58 · Hardhat 3.25 · OpenZeppelin 5.6.1 · solc 0.8.28
 | 4 | IPFS/Pinata as optional storage, Hardhat project, 18 API + 5 contract tests, CI | ✅ done |
 | 5 | 3-tier RBAC (`SuperAdmin` / `Subscriber` / `Client`) + user-status endpoint | ✅ done |
 | 5.1 | Stack upgrade: Express 5, Mongoose 9, multer 2, bcrypt 6, viem, Hardhat node, OpenZeppelin 5.6.1 / solc 0.8.28, tracked lockfile | ✅ done |
-| 6 | Marketplace: list/bid/buy/transfer (contract + API + UI) | 📋 planned |
+| 6 | Marketplace API: wallet sign-in, self-mint, Seaport orders, indexer, search | ✅ done |
+| 6.1 | Base Sepolia deployment | 📋 planned, configuration only |
 
 ## What works today (verifiable)
 
 ```bash
-npm test            # 69 API tests (Jest + Supertest, needs mongod)
-npm run test:contracts   # 5 contract tests (in-memory Hardhat network)
+npm test            # 275 API tests (Jest + Supertest, needs mongod)
+npm run test:contracts   # 11 contract tests (in-memory Hardhat network)
 ```
 
 Smoke test against a running stack:
@@ -34,23 +35,48 @@ TOKEN=$(curl -s -X POST localhost:3000/login -H 'Content-Type: application/json'
 curl -s -H "Authorization: Bearer $TOKEN" localhost:3000/api/wallet/balance
 ```
 
-Register, login, upload, mint, edit and user administration were last checked end
-to end in Chrome on 2026-12-22.
+The marketplace is covered by tests against a real local chain. It has not been checked with a real MetaMask,
+a smart wallet (EIP-1271), real Pinata uploads or a public network.
 
 ## Known gaps / backlog
 
 | # | Gap | Impact | Sketch of a fix |
 |---|---|---|---|
-| 1 | No bid/buy/transfer | The store can mint but not trade | Contract: listings + escrow; API: `/nfts/:id/bid`, `/buy`, `/transfer` |
-| 3 | Mint is custodial (single `PRIVATE_KEY`) | Server pays gas; users cannot act on-chain themselves | Per-user signing or meta-transactions |
+| 1 | No external audit | Contract, order checks and indexer hold real value on a mainnet | Audit **before** any mainnet deployment |
+| 2 | One server process only | Two indexers would do double work and race | Lock in MongoDB |
+| 3 | Order checks run one by one, 50 per round | Approval and WETH changes show after about 30 s, later with many orders. Reading one order is always fresh | Multicall |
+| 4 | All Seaport logs in a block range are downloaded | May be slow on busy public networks | Measure on Base Sepolia; filter by offerer |
 | 5 | No pagination on `/api/users` | Fine now, breaks at scale | `?page&limit` with defaults |
-| 6 | Role change needs re-login (1 h TTL) | Deactivated user keeps access up to 1 h | Shorter TTL or per-request user lookup |
+| 6 | Role change needs re-login (1 h TTL) | A deactivated user keeps access to routes without `requireWallet` for up to 1 h | Shorter TTL or per-request user lookup |
 | 7 | No audit log for user/admin actions | Cannot reconstruct who did what | `AuditLog` collection written by middleware |
+| 8 | Two simultaneous listings can both be refused | The user has to retry | Unique partial index |
+| 9 | Search uses regular expressions, statistics have no cache | Fine for thousands of NFTs | Text index, cached counters |
+| 10 | Volume can be inflated by trading with yourself | Statistics are not proof of demand | Exclude related wallets |
+| 11 | Wallet accounts cannot add a password; linked wallets cannot change | Losing the wallet loses the account | Fresh SIWE proof for both |
+| 12 | A failed upload can leave a metadata file | Unused small files, or unused pins on Pinata | Clean-up job |
+| 13 | Reorgs deeper than 200 indexer rounds | The indexer re-reads everything from the start block | Sparser old checkpoints |
 
 ## Decision log
 
 Newest first. One entry per decision that a future maintainer could otherwise
 re-litigate.
+
+**2026-12-22 — Security audit fixes.**
+An audit of the marketplace prototype found that order status read from the chain head could be undone by a
+reorg and never corrected, so a cheap "cancelled" listing stayed executable. Settled orders are now re-checked
+until final and block new orders until confirmed. Orders are never moved to another NFT. Indexer work per round
+is bounded, uploads are checked by content and limited per user, changing a password needs the current one, and
+public chains refuse development accounts. Regression tests: `test/security.chain.test.js`.
+
+**2026-12-22 — Seaport 1.6 with server-built orders; the server key is gone.**
+Users mint and trade from their own wallets, so custodial minting, `PRIVATE_KEY`, `RimbaNFT` and
+`migrateNfts.js` were removed. Seaport is installed locally from OpenSea's own deployment transactions, giving the
+same address and bytecode as public networks. viem is used directly: `seaport-js` would still leave the server to
+build and check every order. The collection has no admin functions, so there is no admin key to steal.
+
+**2026-12-22 — Wallet sign-in uses a separate `walletAddress`.**
+`ethAddress` is typed freely at registration, so using it to sign in would let anyone claim another person's
+account. `walletAddress` is set only after a SIWE signature.
 
 **2026-12-22 — Stage 2: NFT records carry uploader and token data.**
 Minting takes an NFT id, not a `metadataURI`, and an atomic claim (`mintingAt`)

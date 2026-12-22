@@ -14,12 +14,26 @@ annotations on the route files).
 | Item | Value |
 |---|---|
 | Auth header | `Authorization: Bearer <jwt>` |
-| JWT | HS256, payload `{ id, role, username }`, **expires in 1 h** |
+| JWT | HS256, payload `{ id, role, username, walletAddress }`, **expires in 1 h** |
 | Request bodies | JSON, except NFT upload (`multipart/form-data`) |
 | Validation errors | `400 {"error":"Invalid input","details":["..."]}` |
 | Auth errors | `401 {"error":"No token provided"}` · `401` wrong credentials or deactivated account · `403 {"error":"Invalid token"}` · `403 {"error":"Forbidden: insufficient permissions"}` |
-| Rate limit | 20 requests / 15 min per IP on `/login` and `/register` → `429`; disabled when `NODE_ENV=test` |
-| BigInt | viem returns BigInt (e.g. `receipt.gasUsed`); the app serializes it as a string |
+| Error shape | `{ error, code?, details? }`. `code` is stable; `error` is text for people |
+| Lists | `{ items, page, limit, total, totalPages }` |
+| Amounts and token IDs | decimal strings, amounts in wei |
+| Addresses | checksum format |
+
+Rate limits per 15 minutes answer `429` and are off when `NODE_ENV=test`:
+
+| Route | Limit |
+|---|---|
+| `/login` and `/register` together | 20 per IP |
+| `/api/auth/*` | 60 per IP |
+| `/api/orders*` | 300 per IP |
+| `POST /api/nfts` | 30 per user |
+| `PUT /api/users` with a `password` | 20 per user |
+
+Behind a reverse proxy set `TRUST_PROXY`, or all clients count as one IP.
 
 `401` vs `403` is a real distinction here: a **missing** token is `401`, an
 **invalid/expired** token is `403` (`middleware/authenticateToken.js`).
@@ -30,6 +44,11 @@ annotations on the route files).
 |---|---|---|---|
 | POST | `/register` | public | Create a user; role is always `Client` |
 | POST | `/login` | public | Exchange credentials for a JWT |
+| POST | `/api/auth/siwe/challenge` | public | Start wallet sign-in |
+| POST | `/api/auth/siwe/verify` | public | Finish wallet sign-in |
+| POST | `/api/auth/siwe/link/challenge` | any authenticated | Start linking a wallet |
+| POST | `/api/auth/siwe/link` | any authenticated | Finish linking a wallet |
+| GET | `/api/me` | any authenticated | Own account |
 | GET | `/api/users` | SuperAdmin | Active users, `password` excluded |
 | PUT | `/api/users` | any authenticated | Update **own** `username` / `password` / `ethAddress` |
 | GET | `/api/users/inactive` | SuperAdmin | Soft-deleted users |
@@ -37,10 +56,18 @@ annotations on the route files).
 | DELETE | `/api/users/:id` | SuperAdmin | Soft delete (`isActive = false`), keeps the record |
 | PUT | `/api/users/:id/reactivate` | SuperAdmin | Undo a soft delete |
 | POST | `/api/nfts` | SuperAdmin, Subscriber | Upload image + generate metadata (multipart) |
-| GET | `/api/nfts` | public | One page of NFTs (`page`, `limit`, `sort`, `uploadedBy`) |
+| GET | `/api/nfts` | public | One page of NFTs with search and filters |
 | GET | `/api/nfts/:id` | public | One NFT |
-| PUT | `/api/nfts/:id` | uploader, SuperAdmin | Partial update; metadata is locked after minting |
-| POST | `/api/nfts/:id/mint` | uploader, SuperAdmin | Mint once, to the uploader's `ethAddress` |
+| PUT | `/api/nfts/:id` | uploader, SuperAdmin | Partial update; metadata is locked during and after minting |
+| POST | `/api/nfts/:id/mint` | uploader + wallet | Lock metadata and get the URI to mint |
+| POST | `/api/orders/prepare` | any authenticated + wallet | Build an order to sign |
+| POST | `/api/orders` | any authenticated + wallet | Submit a signed order |
+| GET | `/api/orders` | public | List orders |
+| GET | `/api/orders/:orderHash` | public | One order, refreshed from the chain |
+| GET | `/api/config` | public | Chain and contract settings |
+| GET | `/api/activities` | public | On-chain history |
+| GET | `/api/collections/:address` | public | Collection statistics |
+| GET | `/api/traits` | public | Traits with counts |
 | GET | `/api/wallet/balance` | any authenticated | ETH balance of the caller's `ethAddress` |
 
 ### POST /register
@@ -60,6 +87,25 @@ username taken. Constraints: username ≥ 3, password ≥ 6, valid Ethereum addr
 
 `200 {"token":"eyJ..."}` · `401` wrong credentials or `isActive === false`.
 
+### Wallet sign-in (SIWE)
+
+1. `POST /api/auth/siwe/challenge` `{ address }` → `201 { nonce, message }` · `400` invalid address
+2. Sign `message` with `personal_sign`.
+3. `POST /api/auth/siwe/verify` `{ nonce, signature }` → `200 { token }` · `401`
+
+The server writes the message, so the client cannot change its domain, chain or expiry. A nonce lasts
+5 minutes and is used up by the first attempt, even a failed one. The first sign-in creates a
+`Subscriber` account without a password.
+
+Linking works the same way through `/link/challenge` and `/link`, with a token. `409` when the wallet
+belongs to another account or the account already has one. A linked wallet cannot be replaced. Sign-in and
+link challenges are not interchangeable.
+
+### GET /api/me
+
+`200 { id, username, role, ethAddress, walletAddress }`. `walletAddress` is `null` until a wallet is
+linked. Only `walletAddress` is proven; `ethAddress` is whatever the user typed.
+
 ### GET /api/users
 
 `200` array of user documents without `password`. Soft-deleted users are
@@ -69,6 +115,10 @@ excluded here — use `/api/users/inactive`.
 
 All fields optional; only the authenticated user's own record is touched.
 Passwords are re-hashed by the model's pre-save hook.
+
+Changing `password` also needs `currentPassword`: `400` when it is missing, `403` when it is wrong. An
+account that only signs in with a wallet cannot add a password (`403`), so a stolen token cannot become
+permanent access.
 
 `200 {"message":"User updated successfully","user":{...}}`
 
@@ -90,14 +140,14 @@ before this grows.
 
 | Field | Type | Required |
 |---|---|---|
-| `name` | text | yes |
-| `description` | text | yes |
-| `image` | file (`image/jpeg`, `image/png`, `image/webp`, ≤ 5 MB) | yes |
-| `attributes` | JSON **string**, e.g. `[{"trait_type":"Species","value":"Meranti"}]` | no (default `[]`) |
+| `name` | text, ≤ 100 characters | yes |
+| `description` | text, ≤ 2000 characters | yes |
+| `image` | file (`image/jpeg`, `image/png`, `image/webp`, ≤ 5 MB); the content must match the type | yes |
+| `attributes` | JSON **string**, e.g. `[{"trait_type":"Species","value":"Meranti"}]` ; ≤ 50 entries, `trait_type` ≤ 50 characters without `:`, `value` a number or ≤ 100 characters | no (default `[]`) |
 | `bidPrice` | number | no |
 
 `201 {"message":"NFT asset added successfully","nftRecord":{...}}` — the record
-contains `image` and `metadataURL` as absolute URLs built from `PROJECT_URL`.
+contains `image` and `metadataURL` as http URLs. A rejected upload leaves no file behind.
 
 ### NFT object
 
@@ -106,17 +156,27 @@ Every NFT endpoint returns this shape. Missing on-chain values are `null`.
     { "_id": "...", "name": "...", "description": "...", "image": "https://...",
       "metadataURL": "https://...", "bidPrice": 0.1, "attributes": [],
       "uploadedBy": "<user id>", "minted": true, "tokenId": "0",
-      "contractAddress": "0x...", "owner": "0x...", "mintTxHash": "0x...",
+      "contractAddress": "0x...", "owner": "0x...", "mintTxHash": "0x...", "royaltyBps": 500,
+      "listing": { "orderHash": "0x...", "priceWei": "1000000000000000000", "endTime": "2026-..." },
       "createdAt": "2026-..." }
 
-`tokenId` is a string because a uint256 does not fit a JSON number. `owner` is the
-address at mint time; later transfers are not tracked. The uploader's username is
+`owner` is the current owner, kept up to date by the indexer. `listing` is the cheapest active listing. The uploader's username is
 not exposed because it is also the login name.
 
 ### GET /api/nfts
 
-Query: `page` (default 1), `limit` (default 12, max 50), `sort` (`newest` or
-`oldest`), `uploadedBy` (user ID). Invalid values answer `400`.
+| Query | Meaning |
+|---|---|
+| `page`, `limit` | default 1 and 12; `limit` at most 50 |
+| `sort` | `newest` (default), `oldest`, `price_asc`, `price_desc`. Price sorts only return NFTs for sale |
+| `uploadedBy`, `owner` | user ID, wallet address |
+| `q` | text in the name or description, 1-100 characters |
+| `trait` | `type:value`, repeatable up to 10 times. Same trait means OR, different traits mean AND |
+| `minted` | `true` or `false` |
+| `listed` | `true`: only NFTs for sale |
+| `minPriceWei`, `maxPriceWei` | price range; only NFTs for sale |
+
+All filters combine. Invalid or repeated values (except `trait`) answer `400`.
 
 `200 {"items":[NFT],"page":1,"limit":12,"total":1,"totalPages":1}`
 
@@ -124,16 +184,91 @@ Query: `page` (default 1), `limit` (default 12, max 50), `sort` (`newest` or
 
 `200 {"message":"...","nftRecord":NFT}`. `bidPrice` can always change. Changing
 `name`, `description` or `attributes` publishes a new metadata file and is only
-possible before minting; afterwards the answer is `409`. `403` when the caller is
+possible before minting; the answer is `409` afterwards and for 10 minutes after a mint claim. `403` when the caller is
 not the uploader or a SuperAdmin.
 
 ### POST /api/nfts/:id/mint
 
-No body. `201 {"message":"NFT minted successfully","nftRecord":NFT,"receipt":{...}}`.
-`403` not the uploader · `404` unknown NFT · `409` already minted, mint in progress,
-or uploader account missing · `500` chain or contract failure. The server signs with
-`PRIVATE_KEY` and pays gas. If a mint fails after its transaction was signed, the NFT
-stays locked until `scripts/migrateNfts.js` has checked the chain.
+No body. `200 { "collection": "0x...", "tokenURI": "ipfs://..." }`. The server does not mint: the uploader
+calls `mint(tokenURI, royaltyBps)` on the collection from their linked wallet (royalty at most 1000).
+Metadata is locked for 10 minutes; calling again renews the lock. The indexer then sets `minted` and
+`tokenId`, so poll `GET /api/nfts/:id`.
+
+`401` deactivated account · `403` not the uploader (also for a SuperAdmin) or `WALLET_REQUIRED` · `404` ·
+`409` already minted or just edited.
+
+### Orders
+
+`POST /api/orders/prepare` `{ kind, nftId, priceWei, durationSeconds }`, `kind` is `listing` (paid in
+ETH) or `offer` (paid in WETH), duration 1 hour to 180 days:
+
+    { "order": { "kind": "listing", "nftId": "...", "priceWei": "...", "startTime": 1797926940,
+                 "endTime": 1797930600, "salt": "..." },
+      "breakdown": { "feeWei": "...", "royaltyWei": "...", "sellerWei": "..." },
+      "typedData": { "domain": {}, "types": {}, "primaryType": "OrderComponents", "message": {} } }
+
+`endTime` is now plus the duration; `startTime` is 60 seconds ago. Sign `typedData`, then send the
+contents of `order` plus `signature` to `POST /api/orders` → `201 { "order": Order }`. The server rebuilds
+the order, so any other fee, recipient, token or price fails with `BAD_SIGNATURE`. At least 50 minutes
+must remain, so submit a one-hour order within 10 minutes.
+
+    { "orderHash": "0x...", "kind": "listing", "status": "active", "reason": null, "nftId": "...",
+      "nftName": "...", "contractAddress": "0x...", "tokenId": "1", "offerer": "0x...",
+      "priceWei": "...", "currency": "ETH", "feeWei": "...", "royaltyWei": "...", "startTime": "2026-...",
+      "endTime": "2026-...", "createdAt": "2026-...", "components": {}, "signature": "0x..." }
+
+`nftName` is `null` when the NFT record no longer exists.
+
+| Status | Reasons |
+|---|---|
+| `active` | |
+| `inactive` | `NOT_OWNER`, `NOT_APPROVED`, `TOKEN_MISSING`, `ALREADY_OWNER`, `INSUFFICIENT_WETH`. Can become active again |
+| `cancelled` | `null` (cancelled on chain), `COUNTER_CHANGED`, `TOKEN_REUSED` |
+| `filled`, `expired` | |
+
+- `TOKEN_REUSED`: a reorg gave the token number to another NFT. The site refuses the order, but **the
+  signature may still be valid on chain**; the offerer should cancel it there.
+- `filled` and `cancelled` can change back for about 64 blocks if a reorg removes the transaction.
+
+| Status | Codes |
+|---|---|
+| 400 | `BAD_KIND`, `BAD_PRICE`, `BAD_NFT`, `BAD_DURATION`, `BAD_TIME`, `BAD_SALT`, `BAD_HASH`, `BAD_SIGNATURE`, `PRICE_TOO_LOW`, `NOT_TRADEABLE`, and every `inactive` reason |
+| 403 | `WALLET_REQUIRED` |
+| 404 | `NFT_NOT_FOUND` |
+| 409 | `DUPLICATE`; `ORDER_EXISTS`, which also returns the `orderHash` in the way |
+
+A wallet can have one live listing and one live offer per token. Cancel on chain before changing a price.
+`ORDER_EXISTS` is also returned until that cancellation has `INDEXER_CONFIRMATIONS` blocks; `error` then
+says it is not final yet. `NOT_TRADEABLE` also covers a mint without enough confirmations.
+
+`GET /api/orders` takes `nftId`, `offerer`, `kind`, `status`, `page`, `limit` (default 20, max 50) and
+returns the highest price first. `GET /api/orders/:orderHash` → `{ "order": Order }`, re-read from the chain
+at most every 2 seconds. Use it right before buying, accepting or cancelling.
+
+### GET /api/config
+
+`{ chainId, rpcUrl, seaport, collection, weth, feeBps, feeRecipient }`. `feeRecipient` is `null` when
+`feeBps` is 0. Older orders keep the fee and recipient they were signed with.
+
+### GET /api/activities
+
+Query `nftId`, `address` (sender or recipient), `type`, `page`, `limit`. Newest first.
+
+    { "_id": "...", "type": "mint|transfer|sale|cancel", "nftId": "...", "tokenId": "1", "from": "0x...",
+      "to": "0x...", "priceWei": "...", "currency": "ETH|WETH", "orderHash": "0x...", "txHash": "0x...",
+      "blockNumber": 12, "timestamp": "2026-..." }
+
+Only on-chain events. A sale replaces its own transfer row. `nftId` is `null` for tokens without a record
+here; trades through other marketplaces appear as transfers without a price.
+
+### GET /api/collections/:address
+
+`{ address, name, symbol, items, owners, floorWei, volumeWei, sales }`. `floorWei` is `null` without an
+active listing; `volumeWei` adds ETH and WETH. `404` for any other address.
+
+### GET /api/traits
+
+`{ items: [{ trait_type, values: [{ value, count }] }] }`, minted NFTs only, at most 500 values.
 
 ### GET /api/wallet/balance
 
@@ -144,8 +279,7 @@ stays locked until `scripts/migrateNfts.js` has checked the chain.
 
 | Capability | Status |
 |---|---|
-| Bid on an NFT | ❌ Only `NFT.bidPrice` (a display number) exists; no endpoint, no bidding logic |
-| Buy / settle a sale | ❌ No payment or escrow flow |
-| Transfer a minted NFT | ❌ The contract inherits ERC-721 `transferFrom`, but no API exposes it |
+| Change a linked wallet, or add a password to a wallet account | ❌ Refused |
+| Offers for a whole collection, drops, lazy minting | ❌ Deferred |
 | Pagination of `/api/users` | ❌ Returns everything |
 | Refresh tokens / logout server-side | ❌ JWTs are stateless and valid until they expire |
