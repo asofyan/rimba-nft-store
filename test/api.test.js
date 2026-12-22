@@ -250,6 +250,9 @@ describe('/api/nfts', () => {
       .attach('image', Buffer.from(PNG_BASE64, 'base64'), { filename: 'a.png', contentType: 'image/png' });
     expect(res.status).toBe(201);
     expect(res.body.nftRecord.name).toBe('Jual Rimba');
+    const seller = await User.findOne({ username: SUBSCRIBER.username });
+    expect(res.body.nftRecord.uploadedBy).toBe(String(seller._id));
+    expect(res.body.nftRecord).not.toHaveProperty('__v');
   });
 
   it('Subscriber boleh edit NFT', async () => {

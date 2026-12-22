@@ -2,11 +2,11 @@ const express = require('express');
 const { query, body, param, validationResult } = require('express-validator');
 const { authenticateToken, requireRole } = require('../middleware/authenticateToken');
 const { upload } = require('../middleware/upload');
-const path = require('path');
 const fs = require('fs');
 const dotenv = require('dotenv');
 const ethereum = require('../ethereum');
 const ipfs = require('../services/ipfs');
+const { publishMetadata } = require('../services/metadata');
 const User = require('../models/User');
 const NFT = require('../models/NFT');
 
@@ -90,36 +90,15 @@ router.post(
       const pinnedImage = await ipfs.pinFile(imageBuffer, req.file.filename);
       const imageUrl = pinnedImage ? pinnedImage.url : `${process.env.PROJECT_URL}/${req.file.path}`;
 
-      const metadata = {
-        name: name,
-        description: description,
-        image: imageUrl,
-        attributes: parsedAttributes
-      };
-
-      const pinnedMetadata = await ipfs.pinJSON(metadata);
-      let metadataURL;
-      if (pinnedMetadata) {
-        metadataURL = pinnedMetadata.url;
-      } else {
-        const metadataFilename = `metadata-${Date.now()}.json`;
-        const metadataPath = path.join('metadata', metadataFilename);
-        await fs.promises.writeFile(metadataPath, JSON.stringify(metadata, null, 2));
-        metadataURL = `${process.env.PROJECT_URL}/${metadataPath}`;
-      }
-
-      const nftRecord = new NFT({
-        name: name,
-        description: description,
-        image: metadata.image,
-        metadataURL: metadataURL,
-        bidPrice: bidPrice,
-        attributes: parsedAttributes
+      const metadata = { name, description, image: imageUrl, attributes: parsedAttributes };
+      const nft = await NFT.create({
+        ...metadata,
+        metadataURL: await publishMetadata(metadata),
+        bidPrice,
+        uploadedBy: req.user.id,
       });
 
-      const savedNFT = await nftRecord.save();
-
-      res.status(201).json({ message: 'NFT asset added successfully', nftRecord: savedNFT });
+      res.status(201).json({ message: 'NFT asset added successfully', nftRecord: nft.toPublic() });
     } catch (error) {
       next(error);
     }
