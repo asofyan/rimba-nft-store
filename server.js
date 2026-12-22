@@ -2,6 +2,14 @@ const mongoose = require('mongoose');
 require('dotenv').config();
 
 const app = require('./app');
+const { assertStorageConfig } = require('./services/ipfs');
+
+try {
+  assertStorageConfig();
+} catch (err) {
+  console.error('Configuration error:', err.message);
+  process.exit(1);
+}
 
 const PORT = process.env.PORT || 3000;
 const MONGO_URI = process.env.MONGO_URI || 'mongodb://localhost/rimba-nft-store';
