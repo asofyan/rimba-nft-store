@@ -67,6 +67,7 @@ deletes old orders. Signed orders exist only in MongoDB, so back it up on a publ
 | `services/stats.js` | Collection statistics and trait counts |
 | `ethereum.js` | ETH balance and token count of an address |
 | `eth-nft/` | Hardhat project: `RimbaCollection`, `LocalWETH`, canonical Seaport, deploy script, tests |
+| `tools/dev.sh` | Local development: installs, starts and stops the whole stack, including the frontend |
 | `scripts/createAdmin.js` | Seeds a privileged user with an explicit role (bypasses `/register`) |
 | `scripts/migrateRoles.js` | Idempotent migration `Admin` → `SuperAdmin` / `Subscriber` |
 | `swaggerConfig.js` | OpenAPI document served at `/docs` |

@@ -46,6 +46,7 @@ eth-nft/                smart contract + Hardhat project (separate ESM package)
   seaport/, lib/, tools/      canonical Seaport 1.6 deployment data and the code that installs it
   scripts/deploy.js           deploy everything + write addresses into ../.env
   test/                       contract tests (in-memory network)
+tools/dev.sh            starts and stops the whole stack for local development
 test/                   API tests (Jest + Supertest); *.chain.test.js start their own Hardhat node
 uploads/                uploaded images   (gitignored, created at boot)
 metadata/               generated ERC-721 metadata JSON (gitignored)
@@ -57,6 +58,19 @@ OpenZeppelin all resolve from the root `node_modules`.
 ---
 
 ## Quick start
+
+With the frontend cloned beside this repository (folders `backend` and `frontend`), one script runs everything:
+
+```bash
+tools/dev.sh setup     # first time: installs both, creates .env with a random JWT_SECRET
+tools/dev.sh start     # MongoDB, chain, contracts, API and website; also: stop, restart, status
+node scripts/createAdmin.js admin admin123 0x90F8bf6A479f320ead074411a4B0e7944Ea8c9C1
+```
+
+It uses the MongoDB already on port 27017, or else starts `mongod` from `MONGOD`, `PATH` or `../.local`.
+`admin123` is for local use only.
+
+The same by hand, API only:
 
 ```bash
 npm install
@@ -203,7 +217,7 @@ This installs Seaport 1.6 at its canonical address (no internet needed), then de
 The first start against a new collection releases NFT records that were minted on an older contract.
 Back up MongoDB first if you need them.
 
-Base Sepolia is configured but nothing has been deployed there. It needs `DEPLOYER_PRIVATE_KEY`,
+Base Sepolia is configured but nothing has been deployed there; see [`docs/deployment.md`](docs/deployment.md). It needs `DEPLOYER_PRIVATE_KEY`,
 `BASE_SEPOLIA_RPC_URL` and `MARKETPLACE_FEE_RECIPIENT` in the shell, never in `.env`, and
 `--network baseSepolia`. **Do not deploy to a mainnet before an external security audit.**
 
@@ -241,7 +255,7 @@ Expected output:
 
 ```
 Server running on http://localhost:3000
-Connected to MongoDB (mongodb://127.0.0.1:27017/rimba-nft-store)
+Connected to MongoDB (127.0.0.1:27017/rimba-nft-store)
 ```
 
 Mongo is connected asynchronously at boot: if the database is unreachable the
@@ -358,9 +372,15 @@ Living docs in [`docs/`](docs/README.md) — keep them in sync with the code:
 - [`docs/architecture.md`](docs/architecture.md) — topology, modules, request flows, data model
 - [`docs/api.md`](docs/api.md) — endpoint reference and role matrix
 - [`docs/rbac.md`](docs/rbac.md) — roles, permissions, provisioning, how to add a role
-- [`docs/development-state.md`](docs/development-state.md) — phase status, known gaps, decision log
+- [`docs/deployment.md`](docs/deployment.md) — server and Base Sepolia, step by step
+- [`docs/development-state.md`](docs/development-state.md) — **start here to resume work**: status, next steps, known gaps, decision log
 
 ## Related
 
 Frontend: see `../frontend/README.md` (React app, must run on a port other than
 3000 and point `VITE_API_URL` at this server).
+
+## License
+
+[MIT](LICENSE). `eth-nft/seaport/` contains deployment data of [Seaport](https://github.com/ProjectOpenSea/seaport)
+by OpenSea, also MIT.

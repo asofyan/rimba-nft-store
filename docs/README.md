@@ -9,7 +9,8 @@ works and where it is going*.
 | [architecture.md](architecture.md) | Runtime topology, module map, request flows, data model, storage, error handling, extension points | A module, flow, or dependency is added/removed |
 | [api.md](api.md) | Endpoint reference, auth header, status codes, error shapes, pagination/limits | Any route, payload, or status code changes |
 | [rbac.md](rbac.md) | Role model, permission matrix, enforcement points, seeding & migration, how to add a role | Roles or permissions change |
-| [development-state.md](development-state.md) | Phase status, known gaps, decision log, verification commands | Every meaningful change — this is the project's memory |
+| [deployment.md](deployment.md) | Server and Base Sepolia deployment, step by step | A setting, build step or requirement changes |
+| [development-state.md](development-state.md) | **Start here to resume work.** Phase status, known gaps, decision log, verification commands | Every meaningful change — this is the project's memory |
 
 ## Conventions
 

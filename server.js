@@ -23,7 +23,9 @@ const MONGO_URI = process.env.MONGO_URI || 'mongodb://localhost/rimba-nft-store'
 mongoose
   .connect(MONGO_URI)
   .then(() => {
-    console.log(`Connected to MongoDB (${MONGO_URI})`);
+    // Jangan cetak MONGO_URI: bisa berisi password.
+    const { host, port, name } = mongoose.connection;
+    console.log(`Connected to MongoDB (${host}:${port}/${name})`);
     require('./services/indexer').start();
   })
   .catch((err) => {

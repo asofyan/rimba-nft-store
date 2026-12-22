@@ -6,6 +6,47 @@ Update this file in the same commit as the change it describes.
 Snapshot date: **2026-12-22** · Node 22.23 · MongoDB 7.0.14 · Express 5.3 ·
 Mongoose 9.13 · viem 2.58 · Hardhat 3.25 · OpenZeppelin 5.6.1 · solc 0.8.28
 
+## Resume here
+
+**State on 2026-12-22:** the marketplace (stages 1-5) is finished and merged to `main` in both repositories.
+Nothing has been deployed to a server or a public network.
+
+The project has two public repositories, both under the MIT license. Clone them side by side with these names,
+because scripts and docs refer to `../backend` and `../frontend`:
+
+```bash
+git clone https://github.com/asofyan/rimba-nft-store.git backend
+git clone https://github.com/asofyan/rimba-nft-frontend.git frontend
+backend/tools/dev.sh setup     # installs both, creates backend/.env
+backend/tools/dev.sh start     # MongoDB, chain, contracts, API, website on :3001
+```
+
+Requirements and creating the first admin: [root README](../README.md). A new computer starts with an empty
+database, because these are never in git:
+
+| Only on the computer where it was made | To move it |
+|---|---|
+| MongoDB data (`.local/mongo-data` beside the repositories when `tools/dev.sh` starts MongoDB) | Stop everything, then copy the folder privately |
+| `backend/.env`, `backend/uploads/`, `backend/metadata/` | Copy privately, or let `setup` create a new `.env` |
+
+### What was built
+
+| Stage | Result |
+|---|---|
+| 1 | Dependencies upgraded; Vite, viem and Hardhat replace CRA, web3, Ganache and Truffle |
+| 2 | Public gallery and item pages, NFT ownership data, IPFS required outside localhost |
+| 3 | Wallet sign-in, users mint from their own wallet with a royalty, indexer, collection and profile pages |
+| 4 | List, buy and cancel through Seaport 1.6, with marketplace fee and creator royalty |
+| 5 | Search, trait and price filters, WETH offers, statistics |
+| - | Two internal security reviews. The fixes of the second one were tested, but not reviewed again |
+
+### Next steps
+
+1. Try the local site with a real MetaMask (*Try it with MetaMask* in the frontend README).
+2. Deploy to Base Sepolia with [deployment.md](deployment.md) and correct that page along the way.
+3. Work through the known gaps below; 2, 3 and 4 matter first on a public network.
+4. External security audit. Only then plan a mainnet, which also needs code changes (chain list, WETH address).
+
 ## Phases
 
 | Phase | Scope | Status |
@@ -18,7 +59,7 @@ Mongoose 9.13 · viem 2.58 · Hardhat 3.25 · OpenZeppelin 5.6.1 · solc 0.8.28
 | 5 | 3-tier RBAC (`SuperAdmin` / `Subscriber` / `Client`) + user-status endpoint | ✅ done |
 | 5.1 | Stack upgrade: Express 5, Mongoose 9, multer 2, bcrypt 6, viem, Hardhat node, OpenZeppelin 5.6.1 / solc 0.8.28, tracked lockfile | ✅ done |
 | 6 | Marketplace API: wallet sign-in, self-mint, Seaport orders, indexer, search | ✅ done |
-| 6.1 | Base Sepolia deployment | 📋 planned, configuration only |
+| 6.1 | Base Sepolia deployment ([guide](deployment.md)) | 📋 planned, configuration only |
 
 ## What works today (verifiable)
 
@@ -60,6 +101,11 @@ a smart wallet (EIP-1271, tested with a mock only), real Pinata uploads or a pub
 
 Newest first. One entry per decision that a future maintainer could otherwise
 re-litigate.
+
+**2026-12-22 — MIT license, `tools/dev.sh`, and no local data in git.**
+Both repositories are public, so each has a `LICENSE`. The script that starts the whole stack moved into this
+repository and now also runs on Linux. One generated metadata file that was tracked by accident was removed, and
+the server no longer logs `MONGO_URI`, which can contain a password.
 
 **2026-12-22 — Second security review fixes.**
 Finality is now undone by any deeper reorg, swapped mints are linked again, and work after a reorg is queued.

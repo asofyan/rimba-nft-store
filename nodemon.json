@@ -1,6 +1,4 @@
 {
-    "watch": ["server.js", "routes/", "controllers/"], 
-    "ignore": ["node_modules/"],
-    "exec": "node server.js"
-  }
-  
+  "watch": ["server.js", "app.js", "ethereum.js", "swaggerConfig.js", "config/", "middleware/", "models/", "routes/", "services/"],
+  "exec": "node server.js"
+}

@@ -2,6 +2,7 @@
   "name": "rimba-nft-contracts",
   "version": "1.0.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "description": "Smart contracts untuk Rimba NFT Store (Hardhat)",
   "scripts": {
