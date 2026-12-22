@@ -18,11 +18,16 @@ const orderSchema = new mongoose.Schema(
     components: { type: mongoose.Schema.Types.Mixed, required: true }, // semua uint256 sebagai string desimal
     signature: { type: String, required: true },
     checkedAt: { type: Date, required: true },
+    // filled/cancelled dibaca dari head, jadi masih bisa dibatalkan reorg. Blok saat pertama terlihat
+    // menentukan kapan status itu final dan tidak diperiksa lagi.
+    settledBlock: { type: Number, default: null },
+    final: { type: Boolean, default: false },
   },
   { timestamps: true }
 );
 orderSchema.index({ contractAddress: 1, tokenId: 1, kind: 1, status: 1, priceWei: 1 });
 orderSchema.index({ offerer: 1, status: 1 });
-orderSchema.index({ status: 1, checkedAt: 1 });
+orderSchema.index({ status: 1, final: 1, checkedAt: 1 });
+orderSchema.index({ status: 1, endTime: 1 });
 
 module.exports = mongoose.model('Order', orderSchema);

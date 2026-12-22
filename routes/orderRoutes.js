@@ -1,16 +1,18 @@
 const express = require('express');
 const { authenticateToken } = require('../middleware/authenticateToken');
 const requireWallet = require('../middleware/requireWallet');
-const { config } = require('../config/chain');
 const NFT = require('../models/NFT');
 const Order = require('../models/Order');
-const { MAX_DURATION, MAX_PRICE, OrderError, buildOrder, newSalt, typedData } = require('../services/seaport');
-const { LIVE, toJson, findLiveOrder, refreshOrder, serializeOrders, submitOrder } = require('../services/orderStore');
+const { MIN_DURATION, MAX_DURATION, MAX_PRICE, OrderError, buildOrder, newSalt, typedData } = require('../services/seaport');
+const {
+  assertTradeable, findConflict, isUnsettled, refreshOrder, serializeOrders, submitOrder, toJson,
+} = require('../services/orderStore');
 
 const router = express.Router();
 const nowSeconds = () => Math.floor(Date.now() / 1000);
 const HASH = /^0x[0-9a-f]{64}$/;
 const MAX_UINT256 = 2n ** 256n - 1n;
+const SIGNING_SECONDS = 10 * 60; // jeda yang wajar antara prepare dan tanda tangan
 
 const fail = (code, message) => {
   throw new OrderError(code, message);
@@ -25,7 +27,6 @@ async function parseTerms(body) {
   if (typeof nftId !== 'string' || !/^[0-9a-f]{24}$/.test(nftId)) fail('BAD_NFT', 'Invalid NFT ID');
   const nft = await NFT.findById(nftId);
   if (!nft) throw new OrderError('NFT_NOT_FOUND', 'NFT not found', 404);
-  if (!nft.tokenId || nft.contractAddress !== config.collection) fail('NOT_TRADEABLE', 'NFT is not on the marketplace contract');
   return { kind, nft, priceWei };
 }
 
@@ -79,20 +80,23 @@ async function parseTerms(body) {
  *       404:
  *         description: NFT_NOT_FOUND.
  *       409:
- *         description: ORDER_EXISTS. The body also has the orderHash to cancel first.
+ *         description: >
+ *           ORDER_EXISTS. The body also has the orderHash of the conflicting order. Cancel it on
+ *           chain first, or wait if it is already cancelled but not final.
  *       429:
  *         description: Too many requests (300 per 15 minutes for all /api/orders routes).
  */
 router.post('/orders/prepare', authenticateToken, requireWallet, async (req, res) => {
   const terms = await parseTerms(req.body);
   const { durationSeconds } = req.body;
-  if (!Number.isInteger(durationSeconds) || durationSeconds < 3600 || durationSeconds > MAX_DURATION) {
+  if (!Number.isInteger(durationSeconds) || durationSeconds < MIN_DURATION || durationSeconds > MAX_DURATION) {
     fail('BAD_DURATION', 'durationSeconds must be between 1 hour and 180 days');
   }
   const offerer = req.account.walletAddress;
-  const existing = await findLiveOrder({ ...terms, offerer, exclude: null });
-  if (existing) {
-    return res.status(409).json({ error: 'Cancel your existing order first', code: 'ORDER_EXISTS', orderHash: existing.orderHash });
+  await assertTradeable(terms.nft);
+  const conflict = await findConflict({ ...terms, offerer });
+  if (conflict) {
+    return res.status(409).json({ error: conflict.message, code: 'ORDER_EXISTS', orderHash: conflict.orderHash });
   }
   const now = nowSeconds();
   const startTime = now - 60; // toleransi jam chain yang sedikit tertinggal
@@ -117,7 +121,8 @@ router.post('/orders/prepare', authenticateToken, requireWallet, async (req, res
  *     summary: Submit a signed order
  *     description: >
  *       The server rebuilds the order from these values and checks the signature against Seaport,
- *       so any other fee, recipient, token or price fails with BAD_SIGNATURE.
+ *       so any other fee, recipient, token or price fails with BAD_SIGNATURE. The order must
+ *       still be valid for at least 50 minutes, so submit within 10 minutes of preparing.
  *     tags:
  *       - Orders
  *     security:
@@ -154,7 +159,7 @@ router.post('/orders/prepare', authenticateToken, requireWallet, async (req, res
  *       404:
  *         description: NFT_NOT_FOUND.
  *       409:
- *         description: ORDER_EXISTS or DUPLICATE.
+ *         description: ORDER_EXISTS (with orderHash) or DUPLICATE.
  *       429:
  *         description: Too many requests.
  */
@@ -163,7 +168,8 @@ router.post('/orders', authenticateToken, requireWallet, async (req, res) => {
   const { startTime, endTime, salt, signature } = req.body;
   const now = nowSeconds();
   if (!Number.isInteger(startTime) || startTime < now - 3600 || startTime > now) fail('BAD_TIME', 'Invalid startTime');
-  if (!Number.isInteger(endTime) || endTime <= now || endTime - now > MAX_DURATION) fail('BAD_TIME', 'Invalid endTime');
+  const remaining = endTime - now;
+  if (!Number.isInteger(endTime) || remaining < MIN_DURATION - SIGNING_SECONDS || remaining > MAX_DURATION) fail('BAD_TIME', 'Invalid endTime');
   if (typeof salt !== 'string' || !/^\d{1,78}$/.test(salt) || BigInt(salt) > MAX_UINT256) fail('BAD_SALT', 'Invalid salt');
   if (typeof signature !== 'string' || !/^0x([0-9a-fA-F]{2}){64,4096}$/.test(signature)) fail('BAD_SIGNATURE', 'Invalid signature');
 
@@ -206,7 +212,7 @@ router.get('/orders/:orderHash', async (req, res) => {
   const order = await Order.findOne({ orderHash: req.params.orderHash });
   if (!order) return res.status(404).json({ error: 'Order not found' });
   // Endpoint publik: batasi pembacaan RPC per order.
-  if (LIVE.includes(order.status) && Date.now() - order.checkedAt > 2000) await refreshOrder(order);
+  if (isUnsettled(order) && Date.now() - order.checkedAt > 2000) await refreshOrder(order);
   const [json] = await serializeOrders([order]);
   res.json({ order: json });
 });

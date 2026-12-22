@@ -111,7 +111,9 @@ module.exports = {
               nullable: true,
               description:
                 'Why an order is inactive (NOT_OWNER, NOT_APPROVED, TOKEN_MISSING, ALREADY_OWNER, ' +
-                'INSUFFICIENT_WETH) or cancelled (COUNTER_CHANGED). Inactive orders can become active again.',
+                'INSUFFICIENT_WETH) or cancelled (COUNTER_CHANGED, TOKEN_REUSED). Inactive orders can become ' +
+                'active again. TOKEN_REUSED means a reorg gave the token number to another NFT; the signature ' +
+                'may still be valid on chain, so the offerer should cancel it.',
             },
             nftId: { type: 'string' },
             nftName: { type: 'string', nullable: true },

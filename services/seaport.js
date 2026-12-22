@@ -3,6 +3,7 @@ const { BaseError, ContractFunctionRevertedError, hashStruct, zeroAddress, zeroH
 const { config, publicClient, seaportAbi, collectionAbi, wethAbi } = require('../config/chain');
 
 const ITEM = { NATIVE: 0, ERC20: 1, ERC721: 2 };
+const MIN_DURATION = 60 * 60;
 const MAX_DURATION = 180 * 24 * 60 * 60;
 const MAX_PRICE = 10n ** 27n; // 1 miliar ETH; juga aman di Decimal128 (34 digit)
 const VALIDATOR = '0x000000000000000000000000000000000000dEaD'; // pemanggil simulasi, bukan offerer
@@ -47,8 +48,15 @@ class OrderError extends Error {
   }
 }
 
-const read = (address, abi, functionName, args) =>
-  publicClient.readContract({ address, abi, functionName, args });
+// Tanpa blockNumber = blok terbaru.
+const read = (address, abi, functionName, args, blockNumber) =>
+  publicClient.readContract({ address, abi, functionName, args, blockNumber });
+
+/** Blok terakhir yang sudah mendapat INDEXER_CONFIRMATIONS. */
+async function confirmedBlock() {
+  const head = await publicClient.getBlockNumber();
+  return head > config.confirmations ? head - config.confirmations : 0n;
+}
 
 const isRevert = (err) =>
   err instanceof BaseError && Boolean(err.walk((e) => e instanceof ContractFunctionRevertedError));
@@ -59,14 +67,16 @@ const isMissingToken = (err) =>
   err.walk((e) => e instanceof ContractFunctionRevertedError)?.data?.errorName === 'ERC721NonexistentToken';
 
 // null = token tidak ada. Error RPC tetap dilempar agar tidak disangka token hilang.
-async function readOwner(tokenId) {
+async function readToken(functionName, tokenId, blockNumber) {
   try {
-    return await read(config.collection, collectionAbi, 'ownerOf', [BigInt(tokenId)]);
+    return await read(config.collection, collectionAbi, functionName, [BigInt(tokenId)], blockNumber);
   } catch (err) {
     if (isMissingToken(err)) return null;
     throw err;
   }
 }
+const readOwner = (tokenId, blockNumber) => readToken('ownerOf', tokenId, blockNumber);
+const readTokenURI = (tokenId, blockNumber) => readToken('tokenURI', tokenId, blockNumber);
 
 const item = (itemType, token, id, amount) => ({
   itemType,
@@ -147,33 +157,34 @@ async function isSignatureValid(components, signature) {
 }
 
 /**
- * State order menurut chain sekarang.
+ * State order menurut chain, sekarang atau pada blok tertentu.
  * Return { status: 'active' | 'inactive' | 'filled' | 'cancelled', reason }.
  */
-async function readOrderState({ kind, orderHash: hash, offerer, tokenId, priceWei, counter }) {
-  const [, isCancelled, totalFilled] = await read(config.seaport, seaportAbi, 'getOrderStatus', [hash]);
+async function readOrderState({ kind, orderHash: hash, offerer, tokenId, priceWei, counter, blockNumber }) {
+  const readAt = (...args) => read(...args, blockNumber);
+  const [, isCancelled, totalFilled] = await readAt(config.seaport, seaportAbi, 'getOrderStatus', [hash]);
   if (isCancelled) return { status: 'cancelled', reason: null };
   if (totalFilled > 0n) return { status: 'filled', reason: null };
 
-  const currentCounter = await read(config.seaport, seaportAbi, 'getCounter', [offerer]);
+  const currentCounter = await readAt(config.seaport, seaportAbi, 'getCounter', [offerer]);
   if (currentCounter !== BigInt(counter)) return { status: 'cancelled', reason: 'COUNTER_CHANGED' };
 
   const inactive = (reason) => ({ status: 'inactive', reason });
-  const owner = await readOwner(tokenId);
+  const owner = await readOwner(tokenId, blockNumber);
   if (!owner) return inactive('TOKEN_MISSING');
 
   if (kind === 'listing') {
     if (!isAddressEqual(owner, offerer)) return inactive('NOT_OWNER');
     const [approved, approvedForAll] = await Promise.all([
-      read(config.collection, collectionAbi, 'getApproved', [BigInt(tokenId)]),
-      read(config.collection, collectionAbi, 'isApprovedForAll', [offerer, config.seaport]),
+      readAt(config.collection, collectionAbi, 'getApproved', [BigInt(tokenId)]),
+      readAt(config.collection, collectionAbi, 'isApprovedForAll', [offerer, config.seaport]),
     ]);
     if (!approvedForAll && !isAddressEqual(approved, config.seaport)) return inactive('NOT_APPROVED');
   } else {
     if (isAddressEqual(owner, offerer)) return inactive('ALREADY_OWNER');
     const [balance, allowance] = await Promise.all([
-      read(config.weth, wethAbi, 'balanceOf', [offerer]),
-      read(config.weth, wethAbi, 'allowance', [offerer, config.seaport]),
+      readAt(config.weth, wethAbi, 'balanceOf', [offerer]),
+      readAt(config.weth, wethAbi, 'allowance', [offerer, config.seaport]),
     ]);
     if (balance < BigInt(priceWei)) return inactive('INSUFFICIENT_WETH');
     if (allowance < BigInt(priceWei)) return inactive('NOT_APPROVED');
@@ -182,6 +193,7 @@ async function readOrderState({ kind, orderHash: hash, offerer, tokenId, priceWe
 }
 
 module.exports = {
-  ITEM, EIP712_TYPES, MAX_DURATION, MAX_PRICE, OrderError,
-  buildOrder, newSalt, typedData, orderHash, toParameters, isSignatureValid, readOrderState, readOwner, isRevert,
+  ITEM, EIP712_TYPES, MIN_DURATION, MAX_DURATION, MAX_PRICE, OrderError,
+  buildOrder, newSalt, typedData, orderHash, toParameters, isSignatureValid, readOrderState, readOwner, readTokenURI, confirmedBlock,
+  isRevert,
 };
