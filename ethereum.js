@@ -136,4 +136,32 @@ async function mintNFT(toAddress, metadataURI, onHash) {
   }
 }
 
-module.exports = { getBalance, getNftCount, mintNFT, parseMint };
+// Semua token di sebuah kontrak RimbaNFT, atau null bila tidak ada kontrak di alamat itu.
+// Hanya untuk script: satu putaran RPC per token. RimbaNFT tidak punya burn, jadi setiap
+// ID di bawah nextTokenId pasti ada.
+async function listTokens(contractAddress = getContract().address) {
+  const address = getAddress(contractAddress);
+  if (!(await publicClient.getCode({ address }))) return null;
+  const read = (functionName, args = []) =>
+    publicClient.readContract({ address, abi: getContract().abi, functionName, args });
+
+  const tokens = [];
+  const count = await read('nextTokenId');
+  for (let id = 0n; id < count; id++) {
+    const [uri, owner] = await Promise.all([read('tokenURI', [id]), read('ownerOf', [id])]);
+    tokens.push({ tokenId: id.toString(), contractAddress: address, uri, owner: getAddress(owner) });
+  }
+  return tokens;
+}
+
+// true bila transaksi masih menunggu di node.
+async function isPending(hash) {
+  try {
+    return (await publicClient.getTransaction({ hash })).blockNumber === null;
+  } catch (error) {
+    if (error.name === 'TransactionNotFoundError') return false;
+    throw error;
+  }
+}
+
+module.exports = { getBalance, getNftCount, mintNFT, parseMint, listTokens, isPending };
