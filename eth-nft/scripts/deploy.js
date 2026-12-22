@@ -1,5 +1,5 @@
 // Deploy RimbaNFT via Hardhat.
-// Pakai: npx hardhat run scripts/deploy.js --network ganache
+// Pakai: npx hardhat run scripts/deploy.js --network local
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
