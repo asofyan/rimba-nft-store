@@ -1,7 +1,8 @@
 const multer = require('multer');
-const path = require('path');
 
-const ALLOWED_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+// Ekstensi mengikuti tipe, bukan nama file: "x.html" bertipe image/png tidak boleh tersaji sebagai HTML.
+const EXTENSIONS = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp' };
+const ALLOWED_MIME_TYPES = Object.keys(EXTENSIONS);
 const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5 MB
 
 const storage = multer.diskStorage({
@@ -10,7 +11,7 @@ const storage = multer.diskStorage({
   },
   filename: (req, file, cb) => {
     const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
-    cb(null, file.fieldname + '-' + uniqueSuffix + path.extname(file.originalname));
+    cb(null, file.fieldname + '-' + uniqueSuffix + EXTENSIONS[file.mimetype]);
   }
 });
 
