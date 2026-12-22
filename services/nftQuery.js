@@ -28,6 +28,7 @@ const listValidators = [
   }),
   single('q').trim().isLength({ min: 1, max: 100 }).withMessage('q must be 1-100 characters'),
   single('listed').equals('true').withMessage('listed must be true'),
+  single('minted').isIn(['true', 'false']).withMessage('minted must be true or false'),
   single('minPriceWei').matches(WEI).withMessage('Invalid minPriceWei'),
   single('maxPriceWei').matches(WEI).withMessage('Invalid maxPriceWei'),
   query('trait')
@@ -40,10 +41,11 @@ const listValidators = [
 const escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** Semua nilai sudah lolos listValidators: string biasa, jadi tidak bisa menyisipkan operator MongoDB. */
-function buildFilter({ uploadedBy, owner, q, listed, minPriceWei, maxPriceWei, trait }) {
+function buildFilter({ uploadedBy, owner, q, listed, minted, minPriceWei, maxPriceWei, trait }) {
   const and = [];
   if (uploadedBy) and.push({ uploadedBy });
   if (owner) and.push({ owner });
+  if (minted) and.push({ minted: minted === 'true' ? true : { $ne: true } });
   if (q) {
     const pattern = new RegExp(escapeRegex(q), 'i');
     and.push({ $or: [{ name: pattern }, { description: pattern }] });

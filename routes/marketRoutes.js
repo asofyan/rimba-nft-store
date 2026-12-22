@@ -5,7 +5,7 @@ const { config } = require('../config/chain');
 const Activity = require('../models/Activity');
 const Order = require('../models/Order');
 const { collectionStats, traitCounts } = require('../services/stats');
-const { serializeOrder } = require('../services/orderStore');
+const { serializeOrders } = require('../services/orderStore');
 
 const router = express.Router();
 
@@ -32,7 +32,7 @@ async function paginate(model, filter, sort, { page, limit }, serialize) {
     model.find(filter).sort(sort).skip((page - 1) * limit).limit(limit),
     model.countDocuments(filter),
   ]);
-  return { items: rows.map(serialize), page, limit, total, totalPages: Math.ceil(total / limit) };
+  return { items: await serialize(rows), page, limit, total, totalPages: Math.ceil(total / limit) };
 }
 
 /**
@@ -63,7 +63,7 @@ router.get('/config', (req, res) => {
   res.json({ chainId, rpcUrl: publicRpcUrl, seaport, collection, weth, feeBps });
 });
 
-const serializeActivity = (a) => ({
+const serializeActivities = (rows) => rows.map((a) => ({
   _id: a._id,
   type: a.type,
   nftId: a.nft,
@@ -76,7 +76,7 @@ const serializeActivity = (a) => ({
   txHash: a.txHash,
   blockNumber: a.blockNumber,
   timestamp: a.timestamp,
-});
+}));
 
 /**
  * @swagger
@@ -136,7 +136,7 @@ router.get(
       ...(type && { type }),
       ...(wallet && { $or: [{ from: wallet }, { to: wallet }] }),
     };
-    res.json(await paginate(Activity, filter, { blockNumber: -1, logIndex: -1 }, { page, limit }, serializeActivity));
+    res.json(await paginate(Activity, filter, { blockNumber: -1, logIndex: -1 }, { page, limit }, serializeActivities));
   }
 );
 
@@ -196,7 +196,7 @@ router.get(
     const { page, limit, nftId, ...rest } = matchedData(req);
     const filter = { contractAddress: config.collection, ...rest, ...(nftId && { nft: nftId }) };
     if (rest.status === 'active') filter.endTime = { $gt: new Date() };
-    res.json(await paginate(Order, filter, { priceWei: -1, _id: -1 }, { page, limit }, serializeOrder));
+    res.json(await paginate(Order, filter, { priceWei: -1, _id: -1 }, { page, limit }, serializeOrders));
   }
 );
 

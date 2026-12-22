@@ -125,6 +125,21 @@ describe('GET /api/orders', () => {
     expect((await get('/api/orders')).body).toEqual({ items: [], page: 1, limit: 20, total: 0, totalPages: 0 });
   });
 
+  it('nftName diambil dengan satu query; null bila NFT sudah tidak ada', async () => {
+    const gone = '0'.repeat(24);
+    await Order.create([order(1, { priceWei: '3' }), order(2, { priceWei: '2' }), order(3, { nft: gone })]);
+    const find = jest.spyOn(NFT, 'find');
+    const findOne = jest.spyOn(NFT, 'findOne');
+    try {
+      const { items } = (await get('/api/orders')).body;
+      expect(items.map((o) => o.nftName)).toEqual(['Meranti 1', 'Meranti 1', null]);
+      expect(find.mock.calls.length + findOne.mock.calls.length).toBe(1);
+    } finally {
+      find.mockRestore();
+      findOne.mockRestore();
+    }
+  });
+
   it('harga tertinggi dulu; status=active tanpa yang kedaluwarsa', async () => {
     await Order.create([
       order(1, { priceWei: String(2n * ETH) }),

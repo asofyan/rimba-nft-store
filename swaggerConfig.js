@@ -114,6 +114,7 @@ module.exports = {
                 'INSUFFICIENT_WETH) or cancelled (COUNTER_CHANGED). Inactive orders can become active again.',
             },
             nftId: { type: 'string' },
+            nftName: { type: 'string', nullable: true },
             contractAddress: { type: 'string' },
             tokenId: { type: 'string' },
             offerer: { type: 'string' },

@@ -220,6 +220,10 @@ router.post(
  *         description: Only NFTs that are for sale.
  *         schema: { type: string, enum: ["true"] }
  *       - in: query
+ *         name: minted
+ *         description: true for tokens on chain, false for NFTs that are not minted yet.
+ *         schema: { type: string, enum: ["true", "false"] }
+ *       - in: query
  *         name: minPriceWei
  *         schema: { type: string, example: "1000000000000000000" }
  *       - in: query

@@ -88,12 +88,13 @@ async function submitOrder({ kind, nft, offerer, priceWei, startTime, endTime, s
   return refreshOrder(order);
 }
 
-const serializeOrder = (o) => ({
+const serializeOrder = (o, nftName) => ({
   orderHash: o.orderHash,
   kind: o.kind,
   status: o.status,
   reason: o.reason,
   nftId: String(o.nft),
+  nftName,
   contractAddress: o.contractAddress,
   tokenId: o.tokenId,
   offerer: o.offerer,
@@ -108,4 +109,11 @@ const serializeOrder = (o) => ({
   signature: o.signature,
 });
 
-module.exports = { LIVE, toJson, refreshOrder, refreshOrders, findLiveOrder, serializeOrder, submitOrder };
+/** Bentuk JSON untuk API. Nama NFT diambil dengan satu query untuk semua baris. */
+async function serializeOrders(orders) {
+  const nfts = await NFT.find({ _id: { $in: orders.map((o) => o.nft) } }, 'name');
+  const names = new Map(nfts.map((nft) => [String(nft._id), nft.name]));
+  return orders.map((o) => serializeOrder(o, names.get(String(o.nft)) ?? null));
+}
+
+module.exports = { LIVE, toJson, refreshOrder, refreshOrders, findLiveOrder, serializeOrders, submitOrder };

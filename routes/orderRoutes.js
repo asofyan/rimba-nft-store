@@ -5,7 +5,7 @@ const { config } = require('../config/chain');
 const NFT = require('../models/NFT');
 const Order = require('../models/Order');
 const { MAX_DURATION, MAX_PRICE, OrderError, buildOrder, newSalt, typedData } = require('../services/seaport');
-const { LIVE, toJson, findLiveOrder, refreshOrder, serializeOrder, submitOrder } = require('../services/orderStore');
+const { LIVE, toJson, findLiveOrder, refreshOrder, serializeOrders, submitOrder } = require('../services/orderStore');
 
 const router = express.Router();
 const nowSeconds = () => Math.floor(Date.now() / 1000);
@@ -168,7 +168,8 @@ router.post('/orders', authenticateToken, requireWallet, async (req, res) => {
   if (typeof signature !== 'string' || !/^0x([0-9a-fA-F]{2}){64,4096}$/.test(signature)) fail('BAD_SIGNATURE', 'Invalid signature');
 
   const order = await submitOrder({ ...terms, offerer: req.account.walletAddress, startTime, endTime, salt, signature });
-  res.status(201).json({ order: serializeOrder(order) });
+  const [json] = await serializeOrders([order]);
+  res.status(201).json({ order: json });
 });
 
 /**
@@ -206,7 +207,8 @@ router.get('/orders/:orderHash', async (req, res) => {
   if (!order) return res.status(404).json({ error: 'Order not found' });
   // Endpoint publik: batasi pembacaan RPC per order.
   if (LIVE.includes(order.status) && Date.now() - order.checkedAt > 2000) await refreshOrder(order);
-  res.json({ order: serializeOrder(order) });
+  const [json] = await serializeOrders([order]);
+  res.json({ order: json });
 });
 
 module.exports = router;

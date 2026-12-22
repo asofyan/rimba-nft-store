@@ -217,7 +217,7 @@ it('beli: pemilik berubah, listing hilang, dan sale tercatat', async () => {
   expect((await NFT.findById(nft._id)).toPublic().listing).toMatchObject({ orderHash, priceWei: PRICE });
   const order = await getOrder(orderHash);
   expect(order).toMatchObject({
-    status: 'active', reason: null, currency: 'ETH', nftId: String(nft._id), offerer: market.address.seller,
+    status: 'active', reason: null, currency: 'ETH', nftId: String(nft._id), nftName: 'A', offerer: market.address.seller,
   });
 
   await market.fulfill('buyer', order);
@@ -237,7 +237,7 @@ it('offer: ditolak tanpa WETH, lalu tersimpan dan diterima', async () => {
   await market.fundWeth('bidder', PRICE);
   const res = await submit('bidder', body);
   expect(res.status).toBe(201);
-  expect(res.body.order).toMatchObject({ kind: 'offer', status: 'active', currency: 'WETH', priceWei: PRICE });
+  expect(res.body.order).toMatchObject({ kind: 'offer', status: 'active', currency: 'WETH', priceWei: PRICE, nftName: 'A' });
 
   await market.approve('buyer', nft.tokenId);
   await market.fulfill('buyer', res.body.order);

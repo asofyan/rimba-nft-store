@@ -27,6 +27,7 @@ beforeAll(async () => {
     { name: 'Draft', description: 'd', attributes: 'rusak' }, // data lama dengan bentuk bebas
   ]);
 });
+beforeAll(() => NFT.collection.updateOne({ name: 'Draft' }, { $unset: { minted: 1 } }));
 afterAll(disconnectDatabase);
 
 // Huruf pertama tiap nama, sesuai urutan hasil. Default: terbaru dulu.
@@ -51,6 +52,10 @@ it.each([
   ['harga minimum', `minPriceWei=${3n * ETH}`, 'J'],
   ['harga maksimum', `maxPriceWei=${3n * ETH}`, 'M'],
   ['rentang harga', `minPriceWei=${2n * ETH}&maxPriceWei=${10n * ETH}`, 'JM'],
+  ['sudah di-mint', 'minted=true', 'UJM'],
+  ['belum di-mint, termasuk data lama tanpa field minted', 'minted=false', 'D'],
+  ['minted digabung filter lain', `minted=true&trait=Species:Jati&owner=${BOB}`, 'J'],
+  ['minted=false tidak pernah punya listing', 'minted=false&listed=true', ''],
   ['owner huruf kecil', `owner=${ALICE.toLowerCase()}`, 'M'],
 ])('%s', async (_, query, expected) => {
   expect(await search(query)).toBe(expected);
@@ -63,7 +68,7 @@ it.each(['q[$ne]=x', 'trait[$ne]=x', 'trait[x][$gt]=', 'owner[$ne]=x', 'minPrice
 
 it.each([
   'q=a&q=b', 'q=', 'owner=0x1', `owner=${ALICE}&owner=${BOB}`, 'minPriceWei=-1', 'maxPriceWei=1.5',
-  'minPriceWei=1&minPriceWei=2', 'listed=1', 'trait=abc', 'sort=price_asc&sort=price_desc',
+  'minPriceWei=1&minPriceWei=2', 'listed=1', 'minted=1', 'minted=', 'minted=true&minted=false', 'trait=abc', 'sort=price_asc&sort=price_desc',
 ])('400 untuk query %s', async (query) => {
   expect((await request(app).get(`/api/nfts?${query}`)).status).toBe(400);
 });
