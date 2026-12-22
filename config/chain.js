@@ -1,5 +1,5 @@
 require('dotenv').config();
-const { createPublicClient, defineChain, getAddress, http, parseAbi } = require('viem');
+const { createPublicClient, defineChain, getAddress, http, parseAbi, zeroAddress } = require('viem');
 const { seaportAbi } = require('seaport-core/abi');
 const { assertNotDevAccount } = require('./devAccounts');
 
@@ -29,7 +29,15 @@ function assertChainConfig() {
   if (!config.collection) missing.push('COLLECTION_ADDRESS');
   if (!config.weth) missing.push('WETH_ADDRESS');
   if (config.feeBps > 0 && !config.feeRecipient) missing.push('MARKETPLACE_FEE_RECIPIENT');
-  if (missing.length) throw new Error(`Missing ${missing.join(', ')}. Run eth-nft/scripts/deploy.js first.`);
+  if (missing.length) {
+    throw new Error(
+      `Missing ${missing.join(', ')}. Start the chain, then write the addresses to .env with: ` +
+        'cd eth-nft && npx hardhat run scripts/deploy.js --network local'
+    );
+  }
+  if (config.feeBps > 0 && config.feeRecipient === zeroAddress) {
+    throw new Error('MARKETPLACE_FEE_RECIPIENT must not be the zero address');
+  }
   if (config.feeBps > 0) assertNotDevAccount(config.chainId, 'MARKETPLACE_FEE_RECIPIENT', config.feeRecipient);
 }
 

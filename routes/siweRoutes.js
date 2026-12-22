@@ -1,6 +1,7 @@
 const express = require('express');
 const { getAddress, isAddress } = require('viem');
 const { authenticateToken } = require('../middleware/authenticateToken');
+const { createLimiter } = require('../middleware/rateLimit');
 const { issueToken } = require('../services/session');
 const { createChallenge, verifyChallenge } = require('../services/siwe');
 const User = require('../models/User');
@@ -98,15 +99,25 @@ router.post('/auth/siwe/challenge', challengeHandler(() => null));
  *       401:
  *         description: Wrong signature, used or expired nonce, or deactivated account.
  *       429:
- *         description: Too many attempts.
+ *         description: Too many attempts, or more than 10 new accounts per hour from this IP.
  */
-router.post('/auth/siwe/verify', async (req, res) => {
+// Akun wallet tidak butuh apa pun selain key baru, jadi pembuatannya dibatasi per IP. Login akun lama tidak.
+const newAccountLimiter = createLimiter(10, {
+  windowMs: 60 * 60 * 1000,
+  skip: (req) => Boolean(req.walletLogin.user),
+});
+async function verifyLogin(req, res, next) {
   const { nonce, signature } = req.body ?? {};
   const address = await verifyChallenge(nonce, signature);
   if (!address) return res.status(401).json({ error: 'Invalid or expired signature' });
 
   // Cari HANYA lewat walletAddress. ethAddress diisi bebas oleh user saat register.
-  let user = await User.findOne({ walletAddress: address });
+  req.walletLogin = { address, nonce, user: await User.findOne({ walletAddress: address }) };
+  next();
+}
+router.post('/auth/siwe/verify', verifyLogin, newAccountLimiter, async (req, res) => {
+  const { address, nonce } = req.walletLogin;
+  let { user } = req.walletLogin;
   if (!user) {
     try {
       user = await User.create({

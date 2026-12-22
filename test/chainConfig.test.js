@@ -36,3 +36,12 @@ it('akun pengembang hanya boleh menerima fee di chain lokal', () => {
 it.each(['-1', '1001', '2.5', 'x'])('MARKETPLACE_FEE_BPS=%s ditolak', (value) => {
   expect(() => load({ MARKETPLACE_FEE_BPS: value })).toThrow('MARKETPLACE_FEE_BPS');
 });
+
+it('penerima fee alamat nol ditolak', () => {
+  const ZERO = '0x0000000000000000000000000000000000000000';
+  expect(check({ MARKETPLACE_FEE_RECIPIENT: ZERO })).toThrow('MARKETPLACE_FEE_RECIPIENT must not be the zero address');
+});
+
+it('alamat kosong: pesan menyebut perintah untuk memperbaikinya', () => {
+  expect(check({ COLLECTION_ADDRESS: '' })).toThrow('npx hardhat run scripts/deploy.js --network local');
+});

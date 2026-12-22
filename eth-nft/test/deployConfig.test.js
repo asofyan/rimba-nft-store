@@ -29,6 +29,13 @@ describe('resolveFeeRecipient', () => {
       expect(() => resolveFeeRecipient({ ...base, configured: account })).to.throw('public development account');
     }
   });
+
+  it('alamat nol ditolak di semua jaringan', () => {
+    const configured = '0x0000000000000000000000000000000000000000';
+    for (const chainId of [1337n, 84532n]) {
+      expect(() => resolveFeeRecipient({ chainId, deployer: DEPLOYER, configured })).to.throw('zero address');
+    }
+  });
 });
 
 it('deploySeaport menolak chain selain 1337', async () => {

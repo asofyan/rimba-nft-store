@@ -80,7 +80,7 @@ const canManage = (user, nft) =>
  *       401:
  *         description: Unauthorized, if the user is not authenticated.
  *       429:
- *         description: Too many uploads (30 per user per 15 minutes).
+ *         description: Too many uploads (30 per user and 60 per IP per 15 minutes).
  *       500:
  *         description: Server error.
  */
@@ -88,7 +88,9 @@ router.post(
   '/nfts',
   authenticateToken,
   requireRole('SuperAdmin', 'Subscriber'),
-  createLimiter(30, { byUser: true }), // tiap upload memakai disk dan kuota Pinata
+  // Tiap upload memakai disk dan kuota Pinata. Batas per IP karena akun wallet baru gratis dibuat.
+  createLimiter(60),
+  createLimiter(30, { byUser: true }),
   upload.single('image'),
   nameRules(),
   descriptionRules(),
