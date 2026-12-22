@@ -23,7 +23,7 @@ Mongoose 9.13 · viem 2.58 · Hardhat 3.25 · OpenZeppelin 5.6.1 · solc 0.8.28
 ## What works today (verifiable)
 
 ```bash
-npm test            # 292 API tests (Jest + Supertest, needs mongod)
+npm test            # 293 API tests (Jest + Supertest, needs mongod)
 npm run test:contracts   # 12 contract tests (in-memory Hardhat network)
 ```
 

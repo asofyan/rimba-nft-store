@@ -21,6 +21,13 @@ it('/api/orders dibatasi 300 request', async () => {
   expect(res.status).toBe(429);
 });
 
+it('daftar order punya batas sendiri yang longgar', async () => {
+  // Jatah 300 di atas sudah habis; daftar tetap terlayani (400 karena filter sengaja rusak).
+  const res = await request(app).get('/api/orders?kind=x');
+  expect(res.status).toBe(400);
+  expect(res.headers['ratelimit-limit']).toBe('3000');
+});
+
 it('route lain tidak ikut terbatas', async () => {
   expect((await request(app).get('/api/nfts/bukan-id')).status).toBe(400);
 });

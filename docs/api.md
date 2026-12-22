@@ -30,7 +30,8 @@ Rate limits per 15 minutes answer `429` and are off when `NODE_ENV=test`:
 | `/login` and `/register` together | 20 per IP |
 | `/api/auth/*` | 60 per IP |
 | New accounts through `/api/auth/siwe/verify` | 10 per IP per hour |
-| `/api/orders*` | 300 per IP |
+| `GET /api/orders` (list) | 3000 per IP |
+| other `/api/orders*` | 300 per IP |
 | `POST /api/nfts` | 30 per user and 60 per IP |
 | `PUT /api/users` with a `password` | 20 per user |
 

@@ -35,7 +35,11 @@ const passwordLimiter = createLimiter(20);
 app.use('/login', passwordLimiter);
 app.use('/register', passwordLimiter);
 app.use('/api/auth', createLimiter(60)); // satu login wallet = dua request
-app.use('/api/orders', createLimiter(300)); // validasi order membaca RPC
+// Daftar order hanya membaca database dan dipanggil beberapa kali per halaman item.
+// Selebihnya memvalidasi order lewat RPC.
+const isOrderList = (req) => req.method === 'GET' && req.path === '/';
+app.use('/api/orders', createLimiter(3000, { skip: (req) => !isOrderList(req) }));
+app.use('/api/orders', createLimiter(300, { skip: isOrderList }));
 
 // Swagger configuration
 const swaggerConfig = require('./swaggerConfig');

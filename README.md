@@ -320,7 +320,7 @@ Use `npm test`, not plain `npx jest`: the MongoDB 7 driver loads modules with a
 dynamic `import()`, which Jest only allows with `--experimental-vm-modules`. The
 npm script passes that flag; without it the database tests hang.
 
-Current status: 292 API tests passing, 12 contract tests passing.
+Current status: 293 API tests passing, 12 contract tests passing.
 
 Suites ignore your `.env` (see `test/helpers/env.js`) and delete all data in their database. Two runs at
 the same time need different values for:
